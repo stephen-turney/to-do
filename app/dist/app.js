@@ -1,11 +1,12 @@
-import { createTask, moveTask } from './state.js';
+import { createTask, moveTask, sectionForTask } from './state.js';
 import { SharedListClient } from './sync.js';
 import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS_PER_TASK } from './attachments.js';
 import { MAX_NOTE_LENGTH, normalizeNote } from './notes.js';
 import { MAX_TASK_TEXT_LENGTH } from './operations.js';
 
 const $ = (selector, parent = document) => parent.querySelector(selector);
-const lists = { main: $('#main-list'), later: $('#later-list') };
+const lists = { main: $('#main-list'), done: $('#done-list'), later: $('#later-list'), history: $('#history-list') };
+const sectionLabels = { main: 'Today', done: 'Done', later: 'Later', history: 'History' };
 const input = $('#new-task');
 const menu = $('#priority-menu');
 const attachmentInput = $('#attachment-input');
@@ -39,14 +40,45 @@ const trashIcon = icon('<path d="M3 5h14M8 2h4l1 3M5 5l1 12h8l1-12M8 8v6M12 8v6"
 
 function announce(text) { $('#announcement').textContent = text; }
 
+function setSectionExpanded(section, expanded) {
+  const toggle = $(`[data-toggle-section="${section}"]`);
+  if (!toggle) return;
+  lists[section].hidden = !expanded;
+  toggle.setAttribute('aria-expanded', String(expanded));
+  toggle.setAttribute('aria-label', `${expanded ? 'Hide' : 'Show'} ${sectionLabels[section]} tasks`);
+  $(`#${section}-section`).classList.toggle('is-collapsed', !expanded);
+}
+
+function focusTask(id, control = '') {
+  const task = tasks.find(task => task.id === id);
+  if (!task) return;
+  const section = sectionForTask(task);
+  if (lists[section].hidden) {
+    $(`[data-toggle-section="${section}"]`)?.focus({ preventScroll: true });
+    return;
+  }
+  document.querySelector(`.task[data-task-id="${CSS.escape(id)}"]${control ? ` .${control}` : ''}`)?.focus({ preventScroll: true });
+}
+
+for (const toggle of document.querySelectorAll('[data-toggle-section]')) {
+  const section = toggle.dataset.toggleSection;
+  setSectionExpanded(section, !lists[section].hidden);
+  toggle.addEventListener('click', () => {
+    if (drag || settling) return;
+    closeMenu();
+    setSectionExpanded(section, lists[section].hidden);
+  });
+}
+
 function rowFor(task) {
   const row = document.createElement('li');
-  row.className = `task${task.priority === 'now' ? ' is-now' : ''}${task.completed ? ' is-complete' : ''}`;
+  const isNow = task.priority === 'now' && !task.completed;
+  row.className = `task${isNow ? ' is-now' : ''}${task.completed ? ' is-complete' : ''}`;
   row.dataset.taskId = task.id;
   row.tabIndex = 0;
   row.setAttribute('aria-label', task.text);
-  row.setAttribute('aria-describedby', 'drag-help');
-  row.innerHTML = `<button type="button" class="check-button" role="checkbox">${checkIcon}</button><div class="task-content"><div class="task-header"><span class="task-text"></span>${task.priority === 'now' ? '<span class="priority-badge">NOW!</span>' : ''}<button type="button" class="note-button"><span aria-hidden="true">+</span></button><button type="button" class="attach-button">${paperclipIcon}</button><button type="button" class="menu-trigger" aria-haspopup="menu" aria-expanded="false">${dotsIcon}</button></div><ul class="attachment-list" aria-label="Attachments" hidden></ul><p class="attachment-status" role="status" hidden></p></div>`;
+  if (!task.completed) row.setAttribute('aria-describedby', 'drag-help');
+  row.innerHTML = `<button type="button" class="check-button" role="checkbox">${checkIcon}</button><div class="task-content"><div class="task-header"><span class="task-text"></span>${isNow ? '<span class="priority-badge">NOW!</span>' : ''}<button type="button" class="note-button"><span aria-hidden="true">+</span></button><button type="button" class="attach-button">${paperclipIcon}</button><button type="button" class="menu-trigger" aria-haspopup="menu" aria-expanded="false">${dotsIcon}</button></div><ul class="attachment-list" aria-label="Attachments" hidden></ul><p class="attachment-status" role="status" hidden></p></div>`;
   const text = $('.task-text', row);
   text.textContent = task.text;
   text.title = 'Double-click or double-tap to edit';
@@ -388,12 +420,12 @@ attachmentInput.addEventListener('change', () => {
 });
 
 function positions() {
-  return new Map([...document.querySelectorAll('.task:not(.drag-overlay):not([hidden])')].map(row => [row.dataset.taskId, row.getBoundingClientRect()]));
+  return new Map([...document.querySelectorAll('.task-list:not([hidden]) > .task:not([hidden])')].map(row => [row.dataset.taskId, row.getBoundingClientRect()]));
 }
 
 function animateRows(before) {
   if (!motion()) return;
-  for (const row of document.querySelectorAll('.task:not(.drag-overlay):not([hidden])')) {
+  for (const row of document.querySelectorAll('.task-list:not([hidden]) > .task:not([hidden])')) {
     const previous = before.get(row.dataset.taskId);
     if (!previous) continue;
     const next = row.getBoundingClientRect();
@@ -412,21 +444,19 @@ function render(before = new Map()) {
     direction: document.activeElement.selectionDirection,
     scroll: document.activeElement.scrollTop,
   } : null;
-  const mainTasks = tasks.filter(task => task.priority !== 'later');
-  const laterTasks = tasks.filter(task => task.priority === 'later');
-  for (const [section, entries] of [['main', mainTasks], ['later', laterTasks]]) {
+  const emptyLabels = { main: 'No tasks', done: 'No completed tasks today', later: 'No later tasks', history: 'No completed tasks from previous days' };
+  for (const section of Object.keys(lists)) {
+    const entries = tasks.filter(task => sectionForTask(task) === section);
+    if (section === 'done' || section === 'history') entries.sort((a, b) => (b.completedAt || '').localeCompare(a.completedAt || ''));
     lists[section].replaceChildren(...entries.map(rowFor));
     if (!entries.length) {
       const empty = document.createElement('li');
       empty.className = 'empty-state';
-      empty.textContent = section === 'main' ? 'No tasks' : 'No later tasks';
+      empty.textContent = emptyLabels[section];
       lists[section].append(empty);
     }
     $(`#${section}-count`).textContent = entries.length;
   }
-  const completed = tasks.filter(task => task.completed).length;
-  $('#completion-summary').hidden = !completed;
-  $('#completion-summary').textContent = `${completed} of ${tasks.length} complete`;
   updateSaveStatus();
   animateRows(before);
   if (focusedEditor) {
@@ -435,7 +465,7 @@ function render(before = new Map()) {
       editor.focus({ preventScroll: true });
       editor.setSelectionRange(focusedEditor.start, focusedEditor.end, focusedEditor.direction);
       editor.scrollTop = focusedEditor.scroll;
-    }
+    } else focusTask(focusedEditor.id, focusedEditor.className);
   }
 }
 
@@ -474,7 +504,7 @@ function receiveTasks(next) {
     catch { /* The current view still reflects the deletion. */ }
   }
   render(before);
-  if (focusedId) document.querySelector(`.task[data-task-id="${CSS.escape(focusedId)}"]${focusedClass ? ` .${focusedClass}` : ''}`)?.focus({ preventScroll: true });
+  if (focusedId) focusTask(focusedId, focusedClass);
 }
 
 function applyDeferredTasks() {
@@ -491,7 +521,7 @@ function change(action, message) {
 }
 
 function moveAction(next, id, section) {
-  const group = next.filter(task => (task.priority === 'later') === (section === 'later'));
+  const group = next.filter(task => sectionForTask(task) === section);
   const index = group.findIndex(task => task.id === id);
   return { type: 'move', id, section, beforeId: group[index + 1]?.id ?? null, afterId: group[index - 1]?.id ?? null };
 }
@@ -561,9 +591,9 @@ document.addEventListener('click', event => {
     const task = tasks.find(task => task.id === row.dataset.taskId);
     if (!task) return;
     closeMenu();
+    if (task.completed) setSectionExpanded(task.priority === 'later' ? 'later' : 'main', true);
     change({ type: 'complete', id: task.id, completed: !task.completed }, `${task.text} ${task.completed ? 'marked incomplete' : 'completed'}.`);
-    const replacement = document.querySelector(`[data-task-id="${CSS.escape(task.id)}"] .check-button`);
-    replacement?.focus({ preventScroll: true });
+    focusTask(task.id, 'check-button');
   }
   if (event.target.closest('.menu-trigger')) {
     const trigger = $('.menu-trigger', row);
@@ -590,8 +620,10 @@ menu.addEventListener('click', event => {
   if (!task) return;
   if (button.dataset.priority) {
     const priority = button.dataset.priority;
-    change({ type: 'priority', id, priority }, `${task.text} moved to ${priority === 'now' ? 'Now' : priority === 'later' ? 'Later' : 'Today'}.`);
-    document.querySelector(`[data-task-id="${CSS.escape(id)}"] .menu-trigger`)?.focus({ preventScroll: true });
+    if (!task.completed && priority === 'later') setSectionExpanded('later', true);
+    const label = priority === 'now' ? 'Now' : priority === 'later' ? 'Later' : 'Today';
+    change({ type: 'priority', id, priority }, task.completed ? `${task.text} priority set to ${label}.` : `${task.text} moved to ${label}.`);
+    focusTask(id, 'menu-trigger');
   } else if (button.id === 'delete-task') {
     change({ type: 'delete', id }, `Deleted ${task.text}.`);
     input.focus({ preventScroll: true });
@@ -629,19 +661,21 @@ window.addEventListener('scroll', () => closeMenu(), { passive: true });
 
 function keyboardMove(event) {
   if (!event.target.matches('.task') || !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key) || drag || settling) return;
-  event.preventDefault();
   const id = event.target.dataset.taskId;
   const task = tasks.find(task => task.id === id);
-  const section = task.priority === 'later' ? 'later' : 'main';
-  const group = tasks.filter(item => (item.priority === 'later') === (section === 'later'));
+  if (!task || task.completed) return;
+  event.preventDefault();
+  const section = sectionForTask(task);
+  const group = tasks.filter(item => sectionForTask(item) === section);
   let destination = section;
   let index = group.findIndex(item => item.id === id);
-  if (event.key === 'ArrowRight') { destination = 'later'; index = tasks.filter(item => item.priority === 'later' && item.id !== id).length; }
-  if (event.key === 'ArrowLeft') { destination = 'main'; index = tasks.filter(item => item.priority !== 'later' && item.id !== id).length; }
+  if (event.key === 'ArrowRight') { destination = 'later'; index = tasks.filter(item => sectionForTask(item) === 'later' && item.id !== id).length; }
+  if (event.key === 'ArrowLeft') { destination = 'main'; index = tasks.filter(item => sectionForTask(item) === 'main' && item.id !== id).length; }
   if (event.key === 'ArrowUp') index--;
   if (event.key === 'ArrowDown') index++;
   if (event.key === 'Home') index = 0;
   if (event.key === 'End') index = group.length;
+  setSectionExpanded(destination, true);
   change(moveAction(moveTask(tasks, id, destination, index), id, destination), `Moved ${task.text} in ${destination === 'later' ? 'Later' : 'Today'}.`);
   document.querySelector(`.task[data-task-id="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
 }
@@ -651,18 +685,20 @@ document.addEventListener('pointerdown', event => {
   const row = event.target.closest('.task:not(.drag-overlay)');
   if (!row || event.button !== 0 || drag || settling) return;
   if (event.target.closest('button, a, input, textarea, .attachment-list, .attachment-status, .task-note')) return;
-  event.preventDefault();
+  const task = tasks.find(task => task.id === row.dataset.taskId);
+  if (!task) return;
+  if (!task.completed) event.preventDefault();
   row.focus({ preventScroll: true });
   closeMenu();
   const section = row.closest('[data-section]').dataset.section;
-  drag = { id: row.dataset.taskId, row, section, index: [...lists[section].querySelectorAll('.task')].indexOf(row), startX: event.clientX, startY: event.clientY, x: event.clientX, y: event.clientY, pointerId: event.pointerId, active: false, textTap: Boolean(event.target.closest('.task-text')), startedAt: performance.now() };
+  drag = { id: row.dataset.taskId, row, section, completed: task.completed, index: [...lists[section].querySelectorAll('.task')].indexOf(row), startX: event.clientX, startY: event.clientY, x: event.clientX, y: event.clientY, pointerId: event.pointerId, active: false, textTap: Boolean(event.target.closest('.task-text')), startedAt: performance.now() };
   document.body.setPointerCapture(event.pointerId);
 });
 
 function beginDrag() {
   lastTextTap = null;
   const rect = drag.row.getBoundingClientRect();
-  for (const list of Object.values(lists)) list.style.minHeight = `${list.getBoundingClientRect().height}px`;
+  for (const list of [lists.main, lists.later]) if (!list.hidden) list.style.minHeight = `${list.getBoundingClientRect().height}px`;
   drag.origin = rect;
   drag.overlay = drag.row.cloneNode(true);
   drag.overlay.classList.add('drag-overlay');
@@ -686,6 +722,7 @@ function beginDrag() {
 function placePlaceholder() {
   if (!drag?.active) return;
   const section = drag.y >= $('#later-section').getBoundingClientRect().top - 10 ? 'later' : 'main';
+  if (section === 'later') setSectionExpanded('later', true);
   const candidates = [...lists[section].querySelectorAll('.task:not([hidden])')];
   let index = candidates.findIndex(row => drag.y < row.getBoundingClientRect().top + row.getBoundingClientRect().height / 2);
   if (index < 0) index = candidates.length;
@@ -721,6 +758,7 @@ document.addEventListener('pointermove', event => {
   if (!drag || event.pointerId !== drag.pointerId) return;
   drag.x = event.clientX;
   drag.y = event.clientY;
+  if (drag.completed) return;
   if (!drag.active && Math.hypot(drag.x - drag.startX, drag.y - drag.startY) < 5) return;
   event.preventDefault();
   if (!drag.active) beginDrag();
@@ -772,6 +810,7 @@ function finishDrag(cancel = false) {
 document.addEventListener('pointerup', event => {
   if (event.pointerId !== drag?.pointerId) return;
   const tap = !drag.active && drag.textTap && performance.now() - drag.startedAt < 500
+    && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 5
     ? { id: drag.id, time: performance.now(), x: event.clientX, y: event.clientY, pointerType: event.pointerType }
     : null;
   finishDrag();

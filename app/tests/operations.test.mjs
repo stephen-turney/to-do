@@ -19,8 +19,9 @@ test('independent devices compose actions against the latest list without losing
   tasks = applyOperation(tasks, add('phone'));
   tasks = applyOperation(tasks, add('laptop'));
   tasks = applyOperation(tasks, { type: 'priority', id: 'phone', priority: 'now' });
-  tasks = applyOperation(tasks, { type: 'complete', id: 'laptop', completed: true });
-  assert.deepEqual(tasks, [task('phone', 'now'), task('laptop', 'today', true)]);
+  const completedAt = '2026-01-02T12:00:00.000Z';
+  tasks = applyOperation(tasks, { type: 'complete', id: 'laptop', completed: true, completedAt });
+  assert.deepEqual(tasks, [task('phone', 'now'), { ...task('laptop', 'today', true), completedAt }]);
 });
 
 test('retrying an add or explicit completion is idempotent', () => {
@@ -28,6 +29,29 @@ test('retrying an add or explicit completion is idempotent', () => {
   assert.equal(applyOperation(once, add('a')), once);
   const completed = applyOperation(once, { type: 'complete', id: 'a', completed: true });
   assert.deepEqual(applyOperation(completed, { type: 'complete', id: 'a', completed: true }), completed);
+  assert.equal(applyOperation(completed, { type: 'complete', id: 'a', completed: true, completedAt: '2020-01-01T00:00:00.000Z' }), completed);
+});
+
+test('completion actions retain one timestamp in the offline queue and reopening clears history', () => {
+  const queued = validateOperation({ type: 'complete', id: 'later-1', completed: true });
+  assert.ok(Number.isFinite(Date.parse(queued.completedAt)));
+  assert.deepEqual(validateOperation(queued), queued);
+  const completed = applyOperation(fixture(), queued);
+  assert.equal(completed.at(-1).priority, 'later');
+  const archived = completed.map(task => task.id === 'later-1' ? { ...task, archivedAt: '2026-12-01T11:00:00.000Z' } : task);
+  assert.deepEqual(applyOperation(archived, { type: 'complete', id: 'later-1', completed: false }), fixture());
+  assert.throws(() => validateOperation({ type: 'complete', id: 'a', completed: true, completedAt: 'invalid' }), /timestamp/);
+  const future = applyOperation([task('a')], { type: 'complete', id: 'a', completed: true, completedAt: '2099-01-01T00:00:00.000Z' });
+  assert.ok(Date.parse(future[0].completedAt) <= Date.now());
+});
+
+test('completed tasks do not affect active move anchors or move indexes', () => {
+  const completed = { ...task('done', 'today', true), completedAt: '2026-01-01T00:00:00.000Z' };
+  const tasks = [task('a'), completed, task('b'), task('later', 'later')];
+  const moved = applyOperation(tasks, { type: 'move', id: 'later', section: 'main', beforeId: 'b', afterId: 'a' });
+  assert.deepEqual(moved.filter(task => !task.completed).map(task => task.id), ['a', 'later', 'b']);
+  assert.equal(moved.find(task => task.id === completed.id), completed);
+  assert.equal(applyOperation(tasks, { type: 'move', id: completed.id, section: 'later' }), tasks);
 });
 
 test('text edits normalize input and preserve task details, identity, and order', () => {
@@ -114,6 +138,8 @@ test('list size limits reject additions while allowing deletes and updates', () 
   assert.throws(() => validateOperation({ type: 'import', tasks: [...tasks, task('overflow')] }), /Too many/);
   assert.equal(applyOperation(tasks, { type: 'delete', id: 'task-0' }).length, MAX_TASKS - 1);
   assert.equal(applyOperation(tasks, { type: 'complete', id: 'task-0', completed: true })[0].completed, true);
+  const history = tasks.map(task => ({ ...task, completed: true, completedAt: '2026-01-01T00:00:00.000Z', archivedAt: '2026-01-02T11:00:00.000Z' }));
+  assert.equal(applyOperation(history, add('new')).length, MAX_TASKS + 1);
 });
 
 test('operations leave existing arrays and objects unchanged', () => {

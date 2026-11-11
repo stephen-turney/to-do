@@ -1,5 +1,6 @@
-import { normalizeTasks, updatePriority, deleteTask, moveTask } from './state.js';
+import { normalizeTasks, updatePriority, deleteTask, moveTask, sectionForTask } from './state.js';
 import { MAX_NOTE_LENGTH, normalizeNote } from './notes.js';
+import { normalizeTimestamp } from './completion.js';
 
 export const MAX_TASKS = 1000;
 export const MAX_TASK_TEXT_LENGTH = 500;
@@ -33,9 +34,13 @@ export function validateOperation(action) {
     case 'priority':
       if (!priorities.includes(action.priority)) throw new TypeError('Invalid priority.');
       return { type: 'priority', id: requireId(action.id), priority: action.priority };
-    case 'complete':
+    case 'complete': {
       if (typeof action.completed !== 'boolean') throw new TypeError('Invalid completion value.');
-      return { type: 'complete', id: requireId(action.id), completed: action.completed };
+      const completedAt = action.completedAt == null ? new Date().toISOString() : normalizeTimestamp(action.completedAt);
+      if (action.completed && !completedAt) throw new TypeError('Invalid completion timestamp.');
+      return { type: 'complete', id: requireId(action.id), completed: action.completed,
+        ...(action.completed ? { completedAt } : {}) };
+    }
     case 'note': {
       if (typeof action.note !== 'string') throw new TypeError('Note must be text.');
       const note = action.note.replace(/\r\n?/g, '\n');
@@ -68,7 +73,7 @@ export function applyOperation(tasks, input) {
   switch (action.type) {
     case 'add': {
       if (tasks.some(task => task.id === action.task.id)) return tasks;
-      if (tasks.length >= MAX_TASKS) throw new TypeError('The list has reached its task limit.');
+      if (tasks.filter(task => !task.completed).length >= MAX_TASKS) throw new TypeError('The list has reached its active task limit.');
       const firstLater = tasks.findIndex(task => task.priority === 'later');
       const index = firstLater < 0 ? tasks.length : firstLater;
       return [...tasks.slice(0, index), action.task, ...tasks.slice(index)];
@@ -80,8 +85,16 @@ export function applyOperation(tasks, input) {
       if (!task || task.text === action.text) return tasks;
       return tasks.map(item => item.id === action.id ? { ...item, text: action.text } : item);
     }
-    case 'complete':
-      return tasks.map(task => task.id === action.id ? { ...task, completed: action.completed } : task);
+    case 'complete': {
+      const task = tasks.find(item => item.id === action.id);
+      if (!task || task.completed === action.completed) return tasks;
+      return tasks.map(item => {
+        if (item.id !== action.id) return item;
+        const { completedAt, archivedAt, ...rest } = item;
+        return { ...rest, completed: action.completed,
+          ...(action.completed ? { completedAt: new Date(Math.min(Date.now(), Date.parse(action.completedAt))).toISOString() } : {}) };
+      });
+    }
     case 'note': {
       const task = tasks.find(item => item.id === action.id);
       if (!task || (action.note ? task.note === action.note : !Object.hasOwn(task, 'note'))) return tasks;
@@ -94,7 +107,7 @@ export function applyOperation(tasks, input) {
     case 'delete':
       return deleteTask(tasks, action.id);
     case 'move': {
-      const destination = tasks.filter(task => task.id !== action.id && (task.priority === 'later') === (action.section === 'later'));
+      const destination = tasks.filter(task => task.id !== action.id && sectionForTask(task) === action.section);
       const before = destination.findIndex(task => task.id === action.beforeId);
       const after = destination.findIndex(task => task.id === action.afterId);
       const index = before >= 0 ? before : after >= 0 ? after + 1 : destination.length;

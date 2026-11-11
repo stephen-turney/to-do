@@ -260,7 +260,7 @@ test('the trash icon deletes a note and its draft while preserving the task and 
   const before = (await upload.json()).tasks.find(item => item.id === id);
   const { note, ...retainedTask } = before;
   expect(note).toBe('Delete only this note');
-  await expect(taskRow(page, text)).toHaveClass(/is-now/);
+  await expect(page.locator('#done-list .task')).toHaveClass(/is-complete/);
   await expect(page.getByRole('checkbox', { name: `Mark ${text} incomplete`, exact: true })).toBeChecked();
   await expect(taskRow(page, text).getByRole('link', { name: 'reference.txt', exact: true })).toBeVisible();
   const other = await otherDevice(browser);
@@ -282,7 +282,7 @@ test('the trash icon deletes a note and its draft while preserving the task and 
 
     // A later shared-state render must not bring the discarded draft back.
     await mutate(request, { type: 'priority', id, priority: 'later' });
-    await expect(page.locator('#later-list .task-text')).toHaveText([text]);
+    await expect(page.locator('#done-list .task-text')).toHaveText([text]);
     await expect(taskRow(page, text).locator('.task-note')).toHaveCount(0);
     await page.reload();
     await saved(page);

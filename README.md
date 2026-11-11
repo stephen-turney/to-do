@@ -36,7 +36,9 @@ Keep the Worker name, `SharedList` class name, and the `shared-list` instance na
 - Double-click or double-tap an item's text to edit it (or focus the item and press F2). Press Enter or click the checkmark to save; press Escape or click the cancel icon to discard the edit.
 - Click and hold an item's text or open space, then drag to reorder it. On a touchscreen, drag from the item's text. The lifted item stays visible and snaps into position on release. Drag between Today and Later to change sections.
 - Right-click an item, or use its three-dot button, to choose **Now!**, **Today**, or **Later**. Now! items stay highlighted at the top.
-- Check an item to complete it. Use its menu to delete it.
+- Check an item to move it into **Done**, below Today. Uncheck it to return it to its previous Today or Later priority. Use its menu to delete it.
+- Click the **Done**, **Later**, or **History** heading to hide or show its tasks. Done opens expanded; Later and History start collapsed each time the site loads.
+- At **5 a.m. America/Chicago time** each day, completed tasks move from Done into History, below Later. The server runs this rollover even when the site is closed. History keeps completed tasks from previous days, including their notes and attachments.
 - Click the **+** beside an item's paperclip to add a multiline note, or edit its text directly while expanded. Choose **Save note** to keep changes or **Cancel** to discard the draft. Click the indented **Note** heading to collapse or expand it; this view preference is remembered in that browser. Click the trashcan beside the expanded heading to delete only the note.
 - Click an item's paperclip to attach files. Select multiple files at once, download them from the filenames below the item, or use the remove button beside a file. Each item supports up to 10 files, with a maximum of 25 MB per file.
 - With an item focused, use Up/Down or Home/End to reorder, Right to move to Later, and Left to move to Today. Escape cancels a drag or closes the menu.

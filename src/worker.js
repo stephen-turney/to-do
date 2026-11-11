@@ -1,6 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { applyOperation, validateOperation } from '../app/dist/operations.js';
 import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS_PER_TASK } from '../app/dist/attachments.js';
+import { nextRollover, rolloverCompletedTasks } from '../app/dist/completion.js';
 
 const STORAGE_KEY = 'shared-list';
 const MAX_BODY_BYTES = 1024 * 1024;
@@ -78,13 +79,18 @@ export class SharedList extends DurableObject {
     this.bucket = env.ATTACHMENTS;
     this.uploadTail = Promise.resolve();
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
-    // Recover cleanup jobs if an earlier request stopped after committing them.
-    ctx.blockConcurrencyWhile(async () => { if (this.bucket) await this.scheduleCleanup(); });
+    // Recover daily rollover and cleanup work after restarts or hibernation.
+    ctx.blockConcurrencyWhile(async () => {
+      await this.rollover();
+      await this.scheduleAlarm();
+    });
   }
 
   async fetch(request) {
     const pathname = new URL(request.url).pathname;
     try {
+      // Catch up before serving reads or accepting edits if an alarm was delayed.
+      await this.rollover();
       const attachment = pathname.match(attachmentPath);
       if (attachment) {
         const [, taskId, fileId] = attachment;
@@ -130,8 +136,9 @@ export class SharedList extends DurableObject {
         if (await transaction.get(receiptKey)) return { state, changed: false };
         // Import only into a brand-new shared list. A stale browser must never
         // restore tasks that were intentionally deleted from an existing list.
-        const tasks = action.type === 'import' && state.revision !== 0
+        const applied = action.type === 'import' && state.revision !== 0
           ? state.tasks : applyOperation(state.tasks, action);
+        const tasks = rolloverCompletedTasks(applied);
         const changed = JSON.stringify(tasks) !== JSON.stringify(state.tasks);
         const next = {
           revision: state.revision + (changed ? 1 : 0), tasks,
@@ -155,6 +162,7 @@ export class SharedList extends DurableObject {
       });
       const current = snapshot(result.state);
       if (result.changed) this.broadcast(current);
+      await this.scheduleAlarm();
       if (result.cleanupQueued) this.ctx.waitUntil(this.cleanUp());
       return json(current);
     } catch (error) {
@@ -183,7 +191,7 @@ export class SharedList extends DurableObject {
     // A durable staging job also removes a blob if an upload stops before its
     // metadata is committed. Successful attachment commits cancel this job.
     await this.ctx.storage.put(cleanupKey(key), cleanupJob(key, taskId, fileId, Date.now() + 60 * 60 * 1000));
-    await this.scheduleCleanup();
+    await this.scheduleAlarm();
     try {
       await this.bucket.put(key, bytes, { httpMetadata: { contentType: type } });
       const result = await this.ctx.storage.transaction(async transaction => {
@@ -259,14 +267,29 @@ export class SharedList extends DurableObject {
 
   async discardUpload(key, taskId, fileId) {
     await this.ctx.storage.put(cleanupKey(key), cleanupJob(key, taskId, fileId));
-    await this.scheduleCleanup();
+    await this.scheduleAlarm();
     this.ctx.waitUntil(this.cleanUp());
   }
 
-  async scheduleCleanup() {
-    const jobs = await this.ctx.storage.list({ prefix: CLEANUP_PREFIX });
-    if (!jobs.size) return;
-    const earliest = [...jobs.values()].reduce((minimum, job) => Math.min(minimum, job.after), Infinity);
+  async rollover() {
+    const result = await this.ctx.storage.transaction(async transaction => {
+      const state = await transaction.get(STORAGE_KEY) || initialState();
+      const tasks = rolloverCompletedTasks(state.tasks);
+      if (tasks === state.tasks) return { state, changed: false };
+      const next = { ...state, revision: state.revision + 1, tasks };
+      await transaction.put(STORAGE_KEY, next);
+      return { state: next, changed: true };
+    });
+    if (result.changed) this.broadcast(snapshot(result.state));
+    return result.state;
+  }
+
+  async scheduleAlarm(retryAt = Infinity) {
+    const jobs = this.bucket ? await this.ctx.storage.list({ prefix: CLEANUP_PREFIX }) : new Map();
+    const state = await this.ctx.storage.get(STORAGE_KEY);
+    const rolloverAt = state?.tasks.some(task => task.completed && !task.archivedAt) ? nextRollover() : Infinity;
+    const earliest = [...jobs.values()].reduce((minimum, job) => Math.min(minimum, job.after), Math.min(rolloverAt, retryAt));
+    if (!Number.isFinite(earliest)) return;
     const due = Math.max(Date.now() + 100, earliest);
     const alarm = await this.ctx.storage.getAlarm();
     if (alarm === null || alarm > due) await this.ctx.storage.setAlarm(due);
@@ -294,15 +317,19 @@ export class SharedList extends DurableObject {
             await this.ctx.storage.put(receipt, { ...job, after: Date.now() + 60_000 });
           }
         }
-        await this.scheduleCleanup();
+        await this.scheduleAlarm();
       });
     } catch (error) {
       console.error('Attachment cleanup will retry.', error);
-      await this.ctx.storage.setAlarm(Date.now() + 60_000);
+      await this.scheduleAlarm(Date.now() + 60_000);
     }
   }
 
-  async alarm() { await this.cleanUp(); }
+  async alarm() {
+    await this.rollover();
+    await this.cleanUp();
+    await this.scheduleAlarm();
+  }
 
   broadcast(state) {
     const message = JSON.stringify(state);

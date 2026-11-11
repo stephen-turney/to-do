@@ -51,8 +51,13 @@ test('completion, priority, and ordering changes retain notes and attachments', 
   const current = tasks.find(item => item.id === 'task-1');
   assert.equal(current.note, 'Keep this note');
   assert.deepEqual(current.attachments, [file]);
-  assert.equal(current.priority, 'later');
+  assert.equal(current.priority, 'now');
   assert.equal(current.completed, true);
+  tasks = applyOperation(tasks, { type: 'complete', id: 'task-1', completed: false });
+  tasks = applyOperation(tasks, { type: 'move', id: 'task-1', section: 'later' });
+  assert.deepEqual(tasks.find(item => item.id === 'task-1'), {
+    ...task(), priority: 'later', note: 'Keep this note', attachments: [file],
+  });
 });
 
 test('note validation rejects invalid data and accepts exactly the length limit', () => {

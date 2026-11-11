@@ -1,9 +1,15 @@
 import { normalizeAttachments } from './attachments.js';
 import { normalizeNote } from './notes.js';
+import { normalizeTimestamp } from './completion.js';
 
 export const STORAGE_KEY = 'to-do.tasks.v1';
 
 const priorities = ['now', 'today', 'later'];
+
+export function sectionForTask(task) {
+  return task.completed ? (task.archivedAt ? 'history' : 'done')
+    : task.priority === 'later' ? 'later' : 'main';
+}
 
 export function createTask(text) {
   if (typeof text !== 'string' || !text.trim()) return null;
@@ -25,11 +31,15 @@ export function normalizeTasks(input) {
     seen.add(task.id);
     const attachments = normalizeAttachments(task.attachments);
     const note = normalizeNote(task.note);
+    const completedAt = task.completed === true ? normalizeTimestamp(task.completedAt) : null;
+    const archivedAt = task.completed === true ? normalizeTimestamp(task.archivedAt) : null;
     tasks.push({
       id: task.id,
       text: task.text.trim(),
       priority: priorities.includes(task.priority) ? task.priority : 'today',
       completed: task.completed === true,
+      ...(completedAt ? { completedAt } : {}),
+      ...(archivedAt ? { archivedAt } : {}),
       ...(attachments.length ? { attachments } : {}),
       ...(note ? { note } : {}),
     });
@@ -58,7 +68,12 @@ export function updatePriority(tasks, id, priority) {
 }
 
 export function toggleTask(tasks, id) {
-  return tasks.map(task => task.id === id ? { ...task, completed: !task.completed } : task);
+  return tasks.map(task => {
+    if (task.id !== id) return task;
+    const { completedAt, archivedAt, ...rest } = task;
+    return { ...rest, completed: !task.completed,
+      ...(!task.completed ? { completedAt: new Date().toISOString() } : {}) };
+  });
 }
 
 export function deleteTask(tasks, id) {
@@ -68,9 +83,9 @@ export function deleteTask(tasks, id) {
 export function moveTask(tasks, id, section, index) {
   if (section !== 'main' && section !== 'later') return tasks;
   const task = tasks.find(item => item.id === id);
-  if (!task) return tasks;
+  if (!task || task.completed) return tasks;
   const remaining = tasks.filter(item => item.id !== id);
-  const destination = remaining.filter(item => (item.priority === 'later') === (section === 'later'));
+  const destination = remaining.filter(item => sectionForTask(item) === section);
   const priority = section === 'later' ? 'later' : task.priority === 'now' ? 'now' : 'today';
   const updated = { ...task, priority };
   let position = Number.isFinite(index) ? Math.trunc(index) : destination.length;
@@ -79,7 +94,9 @@ export function moveTask(tasks, id, section, index) {
   const maximum = priority === 'now' ? nowCount : destination.length;
   position = Math.max(minimum, Math.min(maximum, position));
   destination.splice(position, 0, updated);
-  return section === 'main'
-    ? [...destination, ...remaining.filter(item => item.priority === 'later')]
-    : [...remaining.filter(item => item.priority !== 'later'), ...destination];
+  const active = section === 'main'
+    ? [...destination, ...remaining.filter(item => sectionForTask(item) === 'later')]
+    : [...remaining.filter(item => sectionForTask(item) === 'main'), ...destination];
+  const completed = remaining.filter(item => item.completed);
+  return priorities.flatMap(priority => [...active, ...completed].filter(item => item.priority === priority));
 }

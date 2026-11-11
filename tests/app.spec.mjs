@@ -3,6 +3,8 @@ import { randomUUID } from 'node:crypto';
 
 const main = (page) => page.locator('#main-list');
 const later = (page) => page.locator('#later-list');
+const done = (page) => page.locator('#done-list');
+const history = (page) => page.locator('#history-list');
 const task = (page, text) => page.locator('.task:not(.drag-overlay)').filter({
   has: page.locator('.task-text', { hasText: text }),
 });
@@ -36,7 +38,13 @@ async function add(page, text) {
   await saved(page);
 }
 
+async function showLater(page) {
+  const toggle = page.getByRole('button', { name: 'Show Later tasks', exact: true });
+  if (await toggle.count()) await toggle.click();
+}
+
 async function setPriority(page, text, priority) {
+  if (!await task(page, text).isVisible()) await showLater(page);
   await task(page, text).click({ button: 'right' });
   await expect(page.getByRole('menu')).toBeVisible();
   await page.getByRole('menuitemradio', { name: priority, exact: true }).click();
@@ -111,7 +119,8 @@ test('completion, priorities, and task order survive reloading', async ({ page }
   await saved(page);
 
   await page.reload();
-  await expect(main(page).locator('.task-text')).toHaveText(['Send the proposal', 'Buy fresh coffee']);
+  await expect(main(page).locator('.task-text')).toHaveText(['Send the proposal']);
+  await expect(done(page).locator('.task-text')).toHaveText(['Buy fresh coffee']);
   await expect(later(page).locator('.task-text')).toHaveText(['Read a new book']);
   const completed = page.getByRole('checkbox', { name: 'Mark Buy fresh coffee incomplete', exact: true });
   await expect(completed).toHaveAttribute('aria-checked', 'true');
@@ -119,6 +128,131 @@ test('completion, priorities, and task order survive reloading', async ({ page }
   await expect(page.getByRole('checkbox', { name: 'Complete Buy fresh coffee', exact: true }))
     .toHaveAttribute('aria-checked', 'false');
   await saved(page);
+});
+
+test('completed tasks move to Done, can be hidden, and restore their original priority', async ({ page, request }) => {
+  await add(page, 'Finish today');
+  await add(page, 'Finish later');
+  await setPriority(page, 'Finish later', 'Later');
+  await page.getByRole('checkbox', { name: 'Complete Finish today', exact: true }).click();
+  await saved(page);
+  await expect(main(page).locator('.task-text')).toHaveCount(0);
+  await expect(done(page).locator('.task-text')).toHaveText(['Finish today']);
+  await expect(page.locator('#main-count')).toHaveText('0');
+  await expect(page.locator('#done-count')).toHaveText('1');
+  await expect(page.locator('#completion-summary')).toHaveCount(0);
+  expect(await page.locator('.task-section').evaluateAll(sections => sections.map(section => section.id)))
+    .toEqual(['main-section', 'done-section', 'later-section', 'history-section']);
+
+  await page.getByRole('button', { name: 'Hide Done tasks', exact: true }).click();
+  const showDone = page.getByRole('button', { name: 'Show Done tasks', exact: true });
+  await expect(showDone).toHaveAttribute('aria-expanded', 'false');
+  await expect(task(page, 'Finish today')).toBeHidden();
+  await page.getByRole('checkbox', { name: 'Complete Finish later', exact: true }).click();
+  await saved(page);
+  await expect(page.locator('#done-count')).toHaveText('2');
+  await expect(task(page, 'Finish later')).toBeHidden();
+  await expect(showDone).toHaveAttribute('aria-expanded', 'false');
+
+  await showDone.focus();
+  await showDone.press('Enter');
+  await expect(page.getByRole('button', { name: 'Hide Done tasks', exact: true })).toHaveAttribute('aria-expanded', 'true');
+  await expect(done(page).locator('.task-text')).toHaveText(['Finish later', 'Finish today']);
+  await page.getByRole('button', { name: 'Hide Later tasks', exact: true }).click();
+  await page.getByRole('checkbox', { name: 'Mark Finish later incomplete', exact: true }).click();
+  await saved(page);
+  await expect(later(page).locator('.task-text')).toHaveText(['Finish later']);
+  await expect(task(page, 'Finish later')).toBeVisible();
+  await expect(done(page).locator('.task-text')).toHaveText(['Finish today']);
+  const restored = (await (await request.get('/api/list')).json()).tasks.find(item => item.text === 'Finish later');
+  expect(restored).toMatchObject({ priority: 'later', completed: false });
+  expect(restored).not.toHaveProperty('completedAt');
+  expect(restored).not.toHaveProperty('archivedAt');
+});
+
+test('Later and History load collapsed while Done loads expanded after every reload', async ({ page, request }) => {
+  const laterToggle = page.getByRole('button', { name: 'Show Later tasks', exact: true });
+  const historyToggle = page.getByRole('button', { name: 'Show History tasks', exact: true });
+  await expect(laterToggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(historyToggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByRole('button', { name: 'Hide Done tasks', exact: true })).toHaveAttribute('aria-expanded', 'true');
+  await add(page, 'Keep for later');
+  await setPriority(page, 'Keep for later', 'Later');
+  await add(page, 'Completed today');
+  await page.getByRole('checkbox', { name: 'Complete Completed today', exact: true }).click();
+  await saved(page);
+  const archivedId = randomUUID();
+  await mutation(request, { type: 'add', task: { id: archivedId, text: 'Completed previously' } });
+  await mutation(request, { type: 'complete', id: archivedId, completed: true, completedAt: '2026-01-01T12:00:00.000Z' });
+  await expect(history(page).locator('.task-text')).toHaveText(['Completed previously']);
+  await historyToggle.click();
+  await expect(task(page, 'Completed previously')).toBeVisible();
+  await page.getByRole('button', { name: 'Hide Done tasks', exact: true }).click();
+  await expect(task(page, 'Completed today')).toBeHidden();
+  await page.reload();
+  await saved(page);
+
+  await expect(laterToggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(historyToggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(task(page, 'Keep for later')).toBeHidden();
+  await expect(task(page, 'Completed previously')).toBeHidden();
+  await expect(task(page, 'Completed today')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Hide Done tasks', exact: true })).toHaveAttribute('aria-expanded', 'true');
+  await laterToggle.focus();
+  await laterToggle.press('Space');
+  await expect(task(page, 'Keep for later')).toBeVisible();
+  await historyToggle.click();
+  await expect(task(page, 'Completed previously')).toBeVisible();
+  await expect(page.locator('#history-count')).toHaveText('1');
+});
+
+test('previous-day completions appear in History live and can be reopened', async ({ page, browser, request }) => {
+  await add(page, 'An earlier completed task');
+  const id = await task(page, 'An earlier completed task').getAttribute('data-task-id');
+  const other = await otherDevice(browser);
+  try {
+    const completedAt = '2026-01-01T12:00:00.000Z';
+    const snapshot = await mutation(request, { type: 'complete', id, completed: true, completedAt });
+    const archived = snapshot.tasks.find(item => item.id === id);
+    expect(archived.completedAt).toBe(completedAt);
+    expect(Date.parse(archived.archivedAt)).toBeGreaterThan(Date.parse(completedAt));
+    for (const device of [page, other.page]) {
+      await expect(main(device).locator('.task-text')).toHaveCount(0);
+      await expect(done(device).locator('.task-text')).toHaveCount(0);
+      await expect(history(device).locator('.task-text')).toHaveText(['An earlier completed task']);
+      await expect(task(device, 'An earlier completed task')).toBeHidden();
+      await device.getByRole('button', { name: 'Show History tasks', exact: true }).click();
+      await expect(task(device, 'An earlier completed task')).toBeVisible();
+    }
+    await other.page.getByRole('checkbox', { name: 'Mark An earlier completed task incomplete', exact: true }).click();
+    await saved(other.page);
+    await expect(main(page).locator('.task-text')).toHaveText(['An earlier completed task']);
+    await expect(history(page).locator('.task-text')).toHaveCount(0);
+  } finally {
+    await other.context.close();
+  }
+});
+
+test('completed tasks stay in Done when keyboard or pointer movement is attempted', async ({ page, request }) => {
+  await add(page, 'Keep completed');
+  await add(page, 'Keep active');
+  await page.getByRole('checkbox', { name: 'Complete Keep completed', exact: true }).click();
+  await saved(page);
+  const before = await (await request.get('/api/list')).json();
+  const completed = task(page, 'Keep completed');
+  await completed.focus();
+  await completed.press('ArrowRight');
+  await completed.press('Home');
+  await completed.press('ArrowDown');
+  const box = await completed.locator('.task-text').boundingBox();
+  await page.mouse.move(box.x + 12, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 24, box.y + box.height + 30, { steps: 5 });
+  await expect(page.locator('.drag-overlay')).toHaveCount(0);
+  await page.mouse.up();
+  await expect(done(page).locator('.task-text')).toHaveText(['Keep completed']);
+  await expect(main(page).locator('.task-text')).toHaveText(['Keep active']);
+  expect(await (await request.get('/api/list')).json()).toEqual(before);
 });
 
 test('priority menu is keyboard accessible and Escape returns focus', async ({ page }) => {
@@ -183,6 +317,7 @@ test('dragging keeps the task visible and reorders the main list on release', as
 
 test('dragging between sections updates the task priority', async ({ page }) => {
   await add(page, 'Move me between lists');
+  await showLater(page);
   await beginDrag(page, 'Move me between lists', { padding: true });
   const destination = await later(page).boundingBox();
   await page.mouse.move(destination.x + destination.width / 2, destination.y + destination.height / 2, { steps: 16 });
@@ -236,6 +371,10 @@ test('separate devices see additions, priorities, completion, movement, and dele
     await expect(page.getByRole('checkbox', { name: 'Mark Buy coffee beans incomplete', exact: true }))
       .toHaveAttribute('aria-checked', 'true');
 
+    await expect(done(other.page).locator('.task-text')).toHaveText(['Buy coffee beans']);
+    await page.getByRole('checkbox', { name: 'Mark Buy coffee beans incomplete', exact: true }).click();
+    await saved(page);
+    await expect(main(other.page).locator('.task-text')).toHaveText(['Send the invoice', 'Buy coffee beans']);
     await task(page, 'Buy coffee beans').press('ArrowRight');
     await saved(page);
     await expect(later(other.page).locator('.task-text')).toHaveText(['Buy coffee beans']);
@@ -322,6 +461,31 @@ test('unsent changes survive a reload and sync after the connection recovers', a
   }
 });
 
+test('queued completions keep their timestamp through reload and reconnect', async ({ page, context, request }) => {
+  await add(page, 'Complete while disconnected');
+  const rejectWrites = async route => {
+    if (route.request().method() === 'POST') await route.abort('failed');
+    else await route.continue();
+  };
+  await context.route('**/api/list', rejectWrites);
+  await page.getByRole('checkbox', { name: 'Complete Complete while disconnected', exact: true }).click();
+  await expect(done(page).locator('.task-text')).toHaveText(['Complete while disconnected']);
+  const queued = () => page.evaluate(() => Object.keys(localStorage)
+    .filter(key => key.startsWith('to-do.pending.v1.'))
+    .flatMap(key => JSON.parse(localStorage.getItem(key)))
+    .find(entry => entry.action.type === 'complete')?.action.completedAt);
+  const completedAt = await queued();
+  expect(Number.isNaN(Date.parse(completedAt))).toBe(false);
+  await page.reload();
+  await expect(done(page).locator('.task-text')).toHaveText(['Complete while disconnected']);
+  expect(await queued()).toBe(completedAt);
+  await context.unroute('**/api/list', rejectWrites);
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await saved(page);
+  const task = (await (await request.get('/api/list')).json()).tasks.find(item => item.text === 'Complete while disconnected');
+  expect(task).toMatchObject({ completed: true, completedAt });
+});
+
 test('keyboard drag controls reorder Today tasks while keeping Now above them', async ({ page, request }) => {
   await add(page, 'First ordinary task');
   await add(page, 'Urgent task');
@@ -360,7 +524,8 @@ test('keyboard drag controls reorder Today tasks while keeping Now above them', 
   await checkbox.press('ArrowRight');
   await expect(checkbox).toBeFocused();
   await expect(checkbox).toHaveAttribute('aria-checked', 'false');
-  await expect(main(page).locator('.task-text')).toHaveText(['Urgent task', 'First ordinary task', 'Second ordinary task']);
+  await expect(main(page).locator('.task-text')).toHaveText(['First ordinary task', 'Second ordinary task']);
+  await expect(done(page).locator('.task-text')).toHaveText(['Urgent task']);
   await expect(later(page).locator('.task-text')).toHaveCount(0);
 });
 

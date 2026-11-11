@@ -43,6 +43,11 @@ h1 { font-family: 'Manrope', sans-serif; font-size: clamp(48px, 8vw, 76px); lett
 .task-section { margin-top: 43px; }
 .section-heading { display: flex; align-items: center; gap: 17px; margin-bottom: 17px; }
 .section-heading h2 { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 13px; font-weight: 600; letter-spacing: .025em; }
+.section-toggle { display: flex; align-items: center; gap: 10px; border: 0; border-radius: 4px; padding: 5px 0; margin: -5px 0; background: transparent; font: inherit; letter-spacing: inherit; }
+.section-toggle:hover { color: var(--text-secondary); }
+.section-toggle svg { width: 13px; height: 13px; color: var(--muted); transition: transform .14s; }
+.section-toggle[aria-expanded='true'] svg { transform: rotate(90deg); }
+.task-section.is-collapsed .section-heading { margin-bottom: 0; }
 .task-count { display: inline-flex; align-items: center; justify-content: center; background: var(--surface-raised); color: var(--text-secondary); min-width: 22px; height: 21px; border-radius: 6px; font-size: 10px; letter-spacing: 0; font-weight: 500; padding: 0 5px; }
 .separator { height: 1px; background: var(--line); flex: 1; }
 .task-list { list-style: none; display: flex; flex-direction: column; gap: 9px; padding: 0; margin: 0; min-height: 78px; position: relative; border-radius: 12px; }
@@ -106,18 +111,19 @@ h1 { font-family: 'Manrope', sans-serif; font-size: clamp(48px, 8vw, 76px); lett
 .task.is-complete .check-button { background: var(--text-secondary); border-color: var(--text-secondary); color: var(--background); }
 .task.is-complete .check-button svg { opacity: 1; }
 .task.is-complete .task-text { color: var(--text-completed); text-decoration: line-through; text-decoration-color: var(--border-strong); }
+.task.is-complete { cursor: auto; }
+.task.is-complete .task-header { touch-action: pan-y; }
 .priority-badge { font-size: 9px; font-weight: 700; letter-spacing: .08em; color: var(--text); padding: 5px 8px; border-radius: 5px; background: var(--border); white-space: nowrap; }
 .menu-trigger { display: grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: 5px; background: transparent; color: var(--muted); flex-shrink: 0; margin-right: -4px; }
 .menu-trigger:hover, .menu-trigger[aria-expanded='true'] { background: var(--surface-hover); color: var(--text); }
 .menu-trigger svg { width: 17px; height: 17px; fill: currentColor; stroke: none; }
-.later-section { margin-top: 36px; }
+.done-section, .later-section, .history-section { margin-top: 36px; }
 .later-section .task { background: var(--surface-subtle); }
 .later-section .task-text { color: var(--text-secondary); }
 .empty-state { min-height: 152px; border: 1px dashed var(--line); border-radius: 10px; display: flex; align-items: center; justify-content: center; text-align: center; padding: 22px; color: var(--muted); font-size: 12px; }
-.later-section .empty-state { min-height: 89px; }
+.done-section .empty-state, .later-section .empty-state, .history-section .empty-state { min-height: 89px; }
 .save-status { margin: 16px 0 0; color: var(--muted); font-size: 10px; text-align: right; }
 .save-status.has-error { color: var(--text); }
-.completion-summary { margin: 16px 0 0; color: var(--muted); font-size: 10px; text-align: center; }
 .priority-menu { position: fixed; z-index: 100; width: 268px; padding: 7px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-raised); box-shadow: 0 14px 45px #00000099, 0 3px 8px #00000066; animation: menu-in .12s ease-out; }
 .menu-label { font-size: 9px; color: var(--muted); font-weight: 600; letter-spacing: .12em; margin: 8px 9px 9px; }
 .priority-menu button { width: 100%; display: flex; align-items: center; gap: 9px; text-align: left; padding: 11px 9px; background: transparent; border: 0; border-radius: 6px; font-size: 12px; }

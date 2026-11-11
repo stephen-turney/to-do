@@ -48,7 +48,7 @@ test('double-click editing saves plain task text across devices and reloads whil
   expect(upload.status()).toBe(200);
   const before = await upload.json();
   await expect(rowById(page, id)).toHaveClass(/is-complete/);
-  await expect(page.locator('#later-list .task-text')).toHaveText(['Original task text']);
+  await expect(page.locator('#done-list .task-text')).toHaveText(['Original task text']);
   const context = await browser.newContext({ baseURL: 'http://127.0.0.1:5175' });
   const other = await context.newPage();
   try {

@@ -33,16 +33,31 @@
         <ul class="task-list" id="main-list" data-section="main" aria-label="Today's tasks"></ul>
       </section>
 
-      <section class="task-section later-section" id="later-section" aria-labelledby="later-heading">
+      <section class="task-section done-section" id="done-section" aria-labelledby="done-heading">
         <div class="section-heading">
-          <h2 id="later-heading">Later <span class="task-count" id="later-count">0</span></h2>
+          <h2 id="done-heading"><button type="button" class="section-toggle" data-toggle-section="done" aria-label="Hide Done tasks" aria-expanded="true" aria-controls="done-list"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m7 5 5 5-5 5"/></svg><span>Done</span><span class="task-count" id="done-count">0</span></button></h2>
           <span class="separator"></span>
         </div>
-        <ul class="task-list" id="later-list" data-section="later" aria-label="Later tasks"></ul>
+        <ul class="task-list" id="done-list" data-section="done" aria-label="Done tasks"></ul>
+      </section>
+
+      <section class="task-section later-section" id="later-section" aria-labelledby="later-heading">
+        <div class="section-heading">
+          <h2 id="later-heading"><button type="button" class="section-toggle" data-toggle-section="later" aria-label="Show Later tasks" aria-expanded="false" aria-controls="later-list"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m7 5 5 5-5 5"/></svg><span>Later</span><span class="task-count" id="later-count">0</span></button></h2>
+          <span class="separator"></span>
+        </div>
+        <ul class="task-list" id="later-list" data-section="later" aria-label="Later tasks" hidden></ul>
+      </section>
+
+      <section class="task-section history-section" id="history-section" aria-labelledby="history-heading">
+        <div class="section-heading">
+          <h2 id="history-heading"><button type="button" class="section-toggle" data-toggle-section="history" aria-label="Show History tasks" aria-expanded="false" aria-controls="history-list"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m7 5 5 5-5 5"/></svg><span>History</span><span class="task-count" id="history-count">0</span></button></h2>
+          <span class="separator"></span>
+        </div>
+        <ul class="task-list" id="history-list" data-section="history" aria-label="History tasks" hidden></ul>
       </section>
 
       <p id="save-status" class="save-status" role="status">Connecting…</p>
-      <p class="completion-summary" id="completion-summary" hidden></p>
       <p class="sr-only" id="drag-help">Use arrow up and down or Home and End to reorder. Use arrow right to move to Later and arrow left to move to Today.</p>
       <p class="sr-only" aria-live="polite" id="announcement"></p>
       <noscript><p>Please enable JavaScript to use your to-do list.</p></noscript>
