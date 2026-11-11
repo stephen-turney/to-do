@@ -1,4 +1,5 @@
 import { normalizeAttachments } from './attachments.js';
+import { normalizeNote } from './notes.js';
 
 export const STORAGE_KEY = 'to-do.tasks.v1';
 
@@ -23,12 +24,14 @@ export function normalizeTasks(input) {
       || seen.has(task.id) || typeof task.text !== 'string' || !task.text.trim()) continue;
     seen.add(task.id);
     const attachments = normalizeAttachments(task.attachments);
+    const note = normalizeNote(task.note);
     tasks.push({
       id: task.id,
       text: task.text.trim(),
       priority: priorities.includes(task.priority) ? task.priority : 'today',
       completed: task.completed === true,
       ...(attachments.length ? { attachments } : {}),
+      ...(note ? { note } : {}),
     });
   }
   return priorities.flatMap(priority => tasks.filter(task => task.priority === priority));

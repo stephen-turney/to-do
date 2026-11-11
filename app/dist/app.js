@@ -1,6 +1,7 @@
 import { createTask, moveTask } from './state.js';
 import { SharedListClient } from './sync.js';
 import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS_PER_TASK } from './attachments.js';
+import { MAX_NOTE_LENGTH, normalizeNote } from './notes.js';
 
 const $ = (selector, parent = document) => parent.querySelector(selector);
 const lists = { main: $('#main-list'), later: $('#later-list') };
@@ -8,6 +9,13 @@ const input = $('#new-task');
 const menu = $('#priority-menu');
 const attachmentInput = $('#attachment-input');
 const attachmentStates = new Map();
+const noteDrafts = new Map();
+const NOTE_COLLAPSE_KEY = 'to-do.notes-collapsed.v1';
+let collapsedNotes;
+try {
+  const saved = JSON.parse(localStorage.getItem(NOTE_COLLAPSE_KEY) || '[]');
+  collapsedNotes = new Set(Array.isArray(saved) ? saved.filter(id => typeof id === 'string') : []);
+} catch { collapsedNotes = new Set(); }
 let attachmentTaskId = null;
 const motion = () => matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 220;
 let tasks = [];
@@ -24,6 +32,7 @@ const gripIcon = '<svg viewBox="0 0 10 18" aria-hidden="true"><circle cx="3" cy=
 const dotsIcon = icon('<circle cx="4" cy="10" r="1.2"/><circle cx="10" cy="10" r="1.2"/><circle cx="16" cy="10" r="1.2"/>');
 const paperclipIcon = icon('<path d="m7 11 6-6a2.2 2.2 0 0 1 3.1 3.1l-8 8a3.8 3.8 0 0 1-5.4-5.4l8-8"/><path d="m5 12 7-7"/>');
 const removeIcon = icon('<path d="m6 6 8 8M14 6l-8 8"/>');
+const chevronIcon = icon('<path d="m7 5 5 5-5 5"/>');
 
 function announce(text) { $('#announcement').textContent = text; }
 
@@ -31,13 +40,21 @@ function rowFor(task) {
   const row = document.createElement('li');
   row.className = `task${task.priority === 'now' ? ' is-now' : ''}${task.completed ? ' is-complete' : ''}`;
   row.dataset.taskId = task.id;
-  row.innerHTML = `<button type="button" class="drag-handle" aria-describedby="drag-help">${gripIcon}</button><button type="button" class="check-button" role="checkbox">${checkIcon}</button><div class="task-content"><div class="task-header"><span class="task-text"></span>${task.priority === 'now' ? '<span class="priority-badge">NOW!</span>' : ''}<button type="button" class="attach-button">${paperclipIcon}</button><button type="button" class="menu-trigger" aria-haspopup="menu" aria-expanded="false">${dotsIcon}</button></div><ul class="attachment-list" aria-label="Attachments" hidden></ul><p class="attachment-status" role="status" hidden></p></div>`;
+  row.innerHTML = `<button type="button" class="drag-handle" aria-describedby="drag-help">${gripIcon}</button><button type="button" class="check-button" role="checkbox">${checkIcon}</button><div class="task-content"><div class="task-header"><span class="task-text"></span>${task.priority === 'now' ? '<span class="priority-badge">NOW!</span>' : ''}<button type="button" class="note-button"><span aria-hidden="true">+</span></button><button type="button" class="attach-button">${paperclipIcon}</button><button type="button" class="menu-trigger" aria-haspopup="menu" aria-expanded="false">${dotsIcon}</button></div><ul class="attachment-list" aria-label="Attachments" hidden></ul><p class="attachment-status" role="status" hidden></p></div>`;
   $('.task-text', row).textContent = task.text;
   $('.drag-handle', row).setAttribute('aria-label', `Drag ${task.text}`);
   const checkbox = $('.check-button', row);
   checkbox.setAttribute('aria-label', task.completed ? `Mark ${task.text} incomplete` : `Complete ${task.text}`);
   checkbox.setAttribute('aria-checked', String(task.completed));
   $('.menu-trigger', row).setAttribute('aria-label', `Set priority for ${task.text}`);
+  const noteButton = $('.note-button', row);
+  noteButton.setAttribute('aria-label', task.note ? `Edit note for ${task.text}` : `Add note to ${task.text}`);
+  noteButton.title = task.note ? 'Edit note' : 'Add note';
+  const note = noteFor(task);
+  if (note) {
+    $('.attachment-list', row).before(note);
+    row.classList.add('has-note');
+  }
   const attachButton = $('.attach-button', row);
   attachButton.setAttribute('aria-label', `Attach files to ${task.text}`);
   attachButton.title = `Attach files (up to ${MAX_ATTACHMENTS_PER_TASK}, 25 MB each)`;
@@ -71,6 +88,107 @@ function rowFor(task) {
   updateAttachmentRow(task.id, row);
   return row;
 }
+
+function setNoteExpanded(id, expanded) {
+  if (expanded) collapsedNotes.delete(id);
+  else collapsedNotes.add(id);
+  try { localStorage.setItem(NOTE_COLLAPSE_KEY, JSON.stringify([...collapsedNotes])); }
+  catch { /* Collapsing still works when browser storage is unavailable. */ }
+}
+
+function noteFor(task) {
+  const draft = noteDrafts.get(task.id);
+  if (!task.note && !draft) return null;
+  const expanded = !collapsedNotes.has(task.id);
+  const note = document.createElement('div');
+  note.className = 'task-note';
+  const toggle = document.createElement('button');
+  toggle.type = 'button';
+  toggle.className = 'note-toggle';
+  toggle.innerHTML = `${chevronIcon}<span>Note</span>`;
+  toggle.setAttribute('aria-label', `${expanded ? 'Hide' : 'Show'} note for ${task.text}`);
+  toggle.setAttribute('aria-expanded', String(expanded));
+  const body = document.createElement('div');
+  body.className = 'note-body';
+  body.id = `note-body-${task.id}`;
+  body.hidden = !expanded;
+  toggle.setAttribute('aria-controls', body.id);
+  if (draft) {
+    const form = document.createElement('form');
+    form.className = 'note-form';
+    const textarea = document.createElement('textarea');
+    textarea.className = 'note-input';
+    textarea.rows = 4;
+    textarea.maxLength = MAX_NOTE_LENGTH;
+    textarea.setAttribute('aria-label', `Note for ${task.text}`);
+    textarea.value = draft.text;
+    const actions = document.createElement('div');
+    actions.className = 'note-actions';
+    const save = document.createElement('button');
+    save.type = 'submit';
+    save.className = 'note-save';
+    save.textContent = 'Save note';
+    save.setAttribute('aria-label', `Save note for ${task.text}`);
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.className = 'note-cancel';
+    cancel.textContent = 'Cancel';
+    cancel.setAttribute('aria-label', `Cancel note for ${task.text}`);
+    actions.append(save, cancel);
+    form.append(textarea, actions);
+    body.append(form);
+  } else {
+    const text = document.createElement('p');
+    text.className = 'note-text';
+    text.textContent = task.note;
+    body.append(text);
+  }
+  note.append(toggle, body);
+  return note;
+}
+
+function openNote(id) {
+  const task = tasks.find(task => task.id === id);
+  if (!task) return;
+  closeMenu();
+  if (!noteDrafts.has(id)) noteDrafts.set(id, { text: task.note || '' });
+  setNoteExpanded(id, true);
+  render(positions());
+  document.querySelector(`[data-task-id="${CSS.escape(id)}"] .note-input`)?.focus({ preventScroll: true });
+}
+
+function cancelNote(id) {
+  noteDrafts.delete(id);
+  render(positions());
+  document.querySelector(`[data-task-id="${CSS.escape(id)}"] .note-button`)?.focus({ preventScroll: true });
+}
+
+function saveNote(id) {
+  const task = tasks.find(task => task.id === id);
+  const draft = noteDrafts.get(id);
+  if (!task || !draft) return;
+  const note = normalizeNote(draft.text);
+  const before = positions();
+  noteDrafts.delete(id);
+  setNoteExpanded(id, true);
+  change({ type: 'note', id, note }, note ? `Saved note for ${task.text}.` : `Removed note for ${task.text}.`);
+  // An unchanged note does not trigger a shared-state render.
+  if (document.querySelector(`[data-task-id="${CSS.escape(id)}"] .note-input`)) render(before);
+  document.querySelector(`[data-task-id="${CSS.escape(id)}"] .note-button`)?.focus({ preventScroll: true });
+}
+
+document.addEventListener('input', event => {
+  if (!event.target.matches('.note-input')) return;
+  const id = event.target.closest('.task').dataset.taskId;
+  if (noteDrafts.has(id)) noteDrafts.set(id, { text: event.target.value });
+});
+
+document.addEventListener('submit', event => {
+  if (!event.target.matches('.note-form')) return;
+  event.preventDefault();
+  if (drag || settling) return;
+  saveNote(event.target.closest('.task').dataset.taskId);
+});
 
 function attachmentPath(taskId, fileId) {
   return `/api/tasks/${encodeURIComponent(taskId)}/attachments/${encodeURIComponent(fileId)}`;
@@ -204,6 +322,13 @@ function animateRows(before) {
 }
 
 function render(before = new Map()) {
+  const focusedNote = document.activeElement?.matches('.note-input') ? {
+    id: document.activeElement.closest('.task').dataset.taskId,
+    start: document.activeElement.selectionStart,
+    end: document.activeElement.selectionEnd,
+    direction: document.activeElement.selectionDirection,
+    scroll: document.activeElement.scrollTop,
+  } : null;
   const mainTasks = tasks.filter(task => task.priority !== 'later');
   const laterTasks = tasks.filter(task => task.priority === 'later');
   for (const [section, entries] of [['main', mainTasks], ['later', laterTasks]]) {
@@ -221,6 +346,14 @@ function render(before = new Map()) {
   $('#completion-summary').textContent = `${completed} of ${tasks.length} complete`;
   updateSaveStatus();
   animateRows(before);
+  if (focusedNote) {
+    const textarea = document.querySelector(`[data-task-id="${CSS.escape(focusedNote.id)}"] .note-input`);
+    if (textarea && !textarea.closest('.note-body').hidden) {
+      textarea.focus({ preventScroll: true });
+      textarea.setSelectionRange(focusedNote.start, focusedNote.end, focusedNote.direction);
+      textarea.scrollTop = focusedNote.scroll;
+    }
+  }
 }
 
 function updateSaveStatus() {
@@ -229,12 +362,14 @@ function updateSaveStatus() {
   const labels = {
     loading: 'Connecting…',
     saving: 'Saving…',
-    saved: 'Saved to site',
+    saved: '',
     offline: syncStatus.pending ? 'Offline — changes pending' : 'Reconnecting…',
     error: 'Could not save change',
   };
+  status.dataset.state = filesBusy ? 'saving' : syncStatus.state;
   status.classList.toggle('has-error', ['offline', 'error'].includes(syncStatus.state));
-  status.innerHTML = `<span class="save-dot"></span>${filesBusy ? 'Updating files…' : labels[syncStatus.state] || labels.loading}`;
+  status.textContent = filesBusy ? 'Updating files…' : labels[syncStatus.state] ?? labels.loading;
+  status.hidden = !status.textContent;
 }
 
 function receiveTasks(next) {
@@ -247,6 +382,13 @@ function receiveTasks(next) {
   closeMenu();
   tasks = next;
   for (const [id, state] of attachmentStates) if (!state.busy && !tasks.some(task => task.id === id)) attachmentStates.delete(id);
+  for (const id of noteDrafts.keys()) if (!tasks.some(task => task.id === id)) noteDrafts.delete(id);
+  let collapseChanged = false;
+  for (const id of collapsedNotes) if (!tasks.some(task => task.id === id)) { collapsedNotes.delete(id); collapseChanged = true; }
+  if (collapseChanged) {
+    try { localStorage.setItem(NOTE_COLLAPSE_KEY, JSON.stringify([...collapsedNotes])); }
+    catch { /* The current view still reflects the deletion. */ }
+  }
   render(before);
   if (focusedId && focusedClass) document.querySelector(`[data-task-id="${CSS.escape(focusedId)}"] .${focusedClass}`)?.focus({ preventScroll: true });
 }
@@ -309,6 +451,16 @@ function openMenu(id, anchor, x, y) {
 document.addEventListener('click', event => {
   const row = event.target.closest('.task:not(.drag-overlay)');
   if (!row || drag || settling) return;
+  if (event.target.closest('.note-button')) { openNote(row.dataset.taskId); return; }
+  if (event.target.closest('.note-toggle')) {
+    const id = row.dataset.taskId;
+    const expanded = collapsedNotes.has(id);
+    setNoteExpanded(id, expanded);
+    render(positions());
+    document.querySelector(`[data-task-id="${CSS.escape(id)}"] .note-toggle`)?.focus({ preventScroll: true });
+    return;
+  }
+  if (event.target.closest('.note-cancel')) { cancelNote(row.dataset.taskId); return; }
   if (event.target.closest('.attach-button')) {
     if (attachmentStates.get(row.dataset.taskId)?.busy) return;
     closeMenu();
@@ -336,7 +488,7 @@ document.addEventListener('click', event => {
 });
 
 document.addEventListener('contextmenu', event => {
-  if (event.target.closest('.attachment-list, .attachment-status')) return;
+  if (event.target.closest('.attachment-list, .attachment-status, .task-note')) return;
   const row = event.target.closest('.task:not(.drag-overlay)');
   if (!row) return;
   event.preventDefault();
@@ -401,7 +553,7 @@ document.addEventListener('pointerdown', event => {
   const row = event.target.closest('.task:not(.drag-overlay)');
   if (!row || event.button !== 0 || drag || settling) return;
   const handle = event.target.closest('.drag-handle');
-  if (!handle && (event.target.closest('button, a, input, .attachment-list, .attachment-status') || event.pointerType === 'touch')) return;
+  if (!handle && (event.target.closest('button, a, input, textarea, .attachment-list, .attachment-status, .task-note') || event.pointerType === 'touch')) return;
   if (handle) event.preventDefault();
   closeMenu();
   const section = row.closest('[data-section]').dataset.section;

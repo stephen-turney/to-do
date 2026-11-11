@@ -1,4 +1,5 @@
 import { normalizeTasks, updatePriority, deleteTask, moveTask } from './state.js';
+import { MAX_NOTE_LENGTH, normalizeNote } from './notes.js';
 
 export const MAX_TASKS = 1000;
 const validId = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value);
@@ -26,6 +27,12 @@ export function validateOperation(action) {
     case 'complete':
       if (typeof action.completed !== 'boolean') throw new TypeError('Invalid completion value.');
       return { type: 'complete', id: requireId(action.id), completed: action.completed };
+    case 'note': {
+      if (typeof action.note !== 'string') throw new TypeError('Note must be text.');
+      const note = action.note.replace(/\r\n?/g, '\n');
+      if (note.length > MAX_NOTE_LENGTH) throw new TypeError(`Notes must be ${MAX_NOTE_LENGTH} characters or shorter.`);
+      return { type: 'note', id: requireId(action.id), note: normalizeNote(note) };
+    }
     case 'delete':
       return { type: 'delete', id: requireId(action.id) };
     case 'move':
@@ -61,6 +68,15 @@ export function applyOperation(tasks, input) {
       return updatePriority(tasks, action.id, action.priority);
     case 'complete':
       return tasks.map(task => task.id === action.id ? { ...task, completed: action.completed } : task);
+    case 'note': {
+      const task = tasks.find(item => item.id === action.id);
+      if (!task || (action.note ? task.note === action.note : !Object.hasOwn(task, 'note'))) return tasks;
+      return tasks.map(item => {
+        if (item.id !== action.id) return item;
+        const { note, ...rest } = item;
+        return { ...rest, ...(action.note ? { note: action.note } : {}) };
+      });
+    }
     case 'delete':
       return deleteTask(tasks, action.id);
     case 'move': {

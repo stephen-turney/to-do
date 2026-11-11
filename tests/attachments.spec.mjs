@@ -57,7 +57,8 @@ function oversizedUploadStatus(url, name) {
 }
 
 async function saved(page) {
-  await expect(page.locator('#save-status')).toHaveText('Saved to site');
+  await expect(page.locator('#save-status')).toHaveAttribute('data-state', 'saved');
+  await expect(page.locator('#save-status')).toBeHidden();
 }
 
 async function add(page, text) {
