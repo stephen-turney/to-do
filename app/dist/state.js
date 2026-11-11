@@ -1,6 +1,7 @@
 import { normalizeAttachments } from './attachments.js';
 import { normalizeNote } from './notes.js';
 import { normalizeTimestamp } from './completion.js';
+import { normalizeSubitems } from './subitems.js';
 
 export const STORAGE_KEY = 'to-do.tasks.v1';
 
@@ -31,6 +32,7 @@ export function normalizeTasks(input) {
     seen.add(task.id);
     const attachments = normalizeAttachments(task.attachments);
     const note = normalizeNote(task.note);
+    const subitems = normalizeSubitems(task.subitems);
     const completedAt = task.completed === true ? normalizeTimestamp(task.completedAt) : null;
     const archivedAt = task.completed === true ? normalizeTimestamp(task.archivedAt) : null;
     tasks.push({
@@ -42,6 +44,7 @@ export function normalizeTasks(input) {
       ...(archivedAt ? { archivedAt } : {}),
       ...(attachments.length ? { attachments } : {}),
       ...(note ? { note } : {}),
+      ...(subitems.length ? { subitems } : {}),
     });
   }
   return priorities.flatMap(priority => tasks.filter(task => task.priority === priority));

@@ -262,6 +262,7 @@ test('the trash icon deletes a note and its draft while preserving the task and 
   expect(note).toBe('Delete only this note');
   await expect(page.locator('#done-list .task')).toHaveClass(/is-complete/);
   await expect(page.getByRole('checkbox', { name: `Mark ${text} incomplete`, exact: true })).toBeChecked();
+  await taskRow(page, text).getByRole('button', { name: `Show attachments for ${text}`, exact: true }).click();
   await expect(taskRow(page, text).getByRole('link', { name: 'reference.txt', exact: true })).toBeVisible();
   const other = await otherDevice(browser);
   try {

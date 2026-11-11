@@ -3,6 +3,9 @@ import { SharedListClient } from './sync.js';
 import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS_PER_TASK } from './attachments.js';
 import { MAX_NOTE_LENGTH, normalizeNote } from './notes.js';
 import { MAX_TASK_TEXT_LENGTH } from './operations.js';
+import { attachmentPreviewKind, openAttachmentPreview } from './attachment-preview.js';
+import { createSubitemUI } from './subitem-ui.js';
+import { MAX_SUBITEMS_PER_TASK } from './subitems.js';
 
 const $ = (selector, parent = document) => parent.querySelector(selector);
 const lists = { main: $('#main-list'), done: $('#done-list'), later: $('#later-list'), history: $('#history-list') };
@@ -14,11 +17,17 @@ const attachmentStates = new Map();
 const noteDrafts = new Map();
 const taskTextDrafts = new Map();
 const NOTE_COLLAPSE_KEY = 'to-do.notes-collapsed.v1';
+const ATTACHMENT_EXPAND_KEY = 'to-do.attachments-expanded.v1';
 let collapsedNotes;
 try {
   const saved = JSON.parse(localStorage.getItem(NOTE_COLLAPSE_KEY) || '[]');
   collapsedNotes = new Set(Array.isArray(saved) ? saved.filter(id => typeof id === 'string') : []);
 } catch { collapsedNotes = new Set(); }
+let expandedAttachments;
+try {
+  const saved = JSON.parse(localStorage.getItem(ATTACHMENT_EXPAND_KEY) || '[]');
+  expandedAttachments = new Set(Array.isArray(saved) ? saved.filter(id => typeof id === 'string') : []);
+} catch { expandedAttachments = new Set(); }
 let attachmentTaskId = null;
 const motion = () => matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 220;
 let tasks = [];
@@ -37,6 +46,12 @@ const paperclipIcon = icon('<path d="m7 11 6-6a2.2 2.2 0 0 1 3.1 3.1l-8 8a3.8 3.
 const removeIcon = icon('<path d="m6 6 8 8M14 6l-8 8"/>');
 const chevronIcon = icon('<path d="m7 5 5 5-5 5"/>');
 const trashIcon = icon('<path d="M3 5h14M8 2h4l1 3M5 5l1 12h8l1-12M8 8v6M12 8v6"/>');
+const subitems = createSubitemUI({
+  getTasks: () => tasks,
+  render: () => render(positions()),
+  change, focusTask, closeMenu,
+  isBusy: () => Boolean(drag || settling),
+});
 
 function announce(text) { $('#announcement').textContent = text; }
 
@@ -49,7 +64,7 @@ function setSectionExpanded(section, expanded) {
   $(`#${section}-section`).classList.toggle('is-collapsed', !expanded);
 }
 
-function focusTask(id, control = '') {
+function focusTask(id, control = '', subitemId = null) {
   const task = tasks.find(task => task.id === id);
   if (!task) return;
   const section = sectionForTask(task);
@@ -57,7 +72,11 @@ function focusTask(id, control = '') {
     $(`[data-toggle-section="${section}"]`)?.focus({ preventScroll: true });
     return;
   }
-  document.querySelector(`.task[data-task-id="${CSS.escape(id)}"]${control ? ` .${control}` : ''}`)?.focus({ preventScroll: true });
+  const row = document.querySelector(`.task:not(.drag-overlay)[data-task-id="${CSS.escape(id)}"]`);
+  const scope = subitemId ? row?.querySelector(`[data-subitem-id="${CSS.escape(subitemId)}"]`) : row;
+  const target = control ? scope?.querySelector(`.${control}`) : scope;
+  const fallback = row?.querySelector('.subitem-button:not(:disabled)') || row;
+  (target && !target.disabled ? target : fallback)?.focus({ preventScroll: true });
 }
 
 for (const toggle of document.querySelectorAll('[data-toggle-section]')) {
@@ -78,7 +97,7 @@ function rowFor(task) {
   row.tabIndex = 0;
   row.setAttribute('aria-label', task.text);
   if (!task.completed) row.setAttribute('aria-describedby', 'drag-help');
-  row.innerHTML = `<button type="button" class="check-button" role="checkbox">${checkIcon}</button><div class="task-content"><div class="task-header"><span class="task-text"></span>${isNow ? '<span class="priority-badge">NOW!</span>' : ''}<button type="button" class="note-button"><span aria-hidden="true">+</span></button><button type="button" class="attach-button">${paperclipIcon}</button><button type="button" class="menu-trigger" aria-haspopup="menu" aria-expanded="false">${dotsIcon}</button></div><ul class="attachment-list" aria-label="Attachments" hidden></ul><p class="attachment-status" role="status" hidden></p></div>`;
+  row.innerHTML = `<button type="button" class="check-button" role="checkbox">${checkIcon}</button><div class="task-content"><div class="task-header"><span class="task-text"></span>${isNow ? '<span class="priority-badge">NOW!</span>' : ''}<button type="button" class="note-button"><span aria-hidden="true">+</span></button><button type="button" class="attach-button">${paperclipIcon}</button><button type="button" class="menu-trigger" aria-haspopup="menu" aria-expanded="false">${dotsIcon}</button></div><div class="task-attachments" hidden><div class="attachments-header"><button type="button" class="attachments-toggle">${chevronIcon}<span>Attachments</span></button></div><ul class="attachment-list" aria-label="Attachments" hidden></ul></div><p class="attachment-status" role="status" hidden></p></div>`;
   const text = $('.task-text', row);
   text.textContent = task.text;
   text.title = 'Double-click or double-tap to edit';
@@ -100,24 +119,33 @@ function rowFor(task) {
   noteButton.title = task.note ? 'Edit note' : 'Add note';
   const note = noteFor(task);
   if (note) {
-    $('.attachment-list', row).before(note);
+    $('.task-attachments', row).before(note);
     row.classList.add('has-note');
   }
   const attachButton = $('.attach-button', row);
   attachButton.setAttribute('aria-label', `Attach files to ${task.text}`);
   attachButton.title = `Attach files (up to ${MAX_ATTACHMENTS_PER_TASK}, 25 MB each)`;
   const attachments = task.attachments || [];
+  $('.task-attachments', row).hidden = !attachments.length;
   const attachmentList = $('.attachment-list', row);
-  attachmentList.hidden = !attachments.length;
+  attachmentList.id = `attachments-${task.id}`;
+  const expanded = expandedAttachments.has(task.id);
+  attachmentList.hidden = !expanded;
+  const attachmentToggle = $('.attachments-toggle', row);
+  attachmentToggle.setAttribute('aria-label', `${expanded ? 'Hide' : 'Show'} attachments for ${task.text}`);
+  attachmentToggle.setAttribute('aria-expanded', String(expanded));
+  attachmentToggle.setAttribute('aria-controls', attachmentList.id);
   for (const attachment of attachments) {
     const item = document.createElement('li');
     item.className = 'attachment';
     const link = document.createElement('a');
     link.className = 'attachment-link';
+    link.dataset.attachmentId = attachment.id;
     link.href = attachmentPath(task.id, attachment.id);
     link.download = attachment.name;
     link.setAttribute('aria-label', attachment.name);
     link.title = attachment.name;
+    if (attachmentPreviewKind(attachment)) link.setAttribute('aria-haspopup', 'dialog');
     link.innerHTML = `${paperclipIcon}<span class="attachment-name"></span>`;
     $('.attachment-name', link).textContent = attachment.name;
     const size = document.createElement('span');
@@ -133,6 +161,7 @@ function rowFor(task) {
     item.append(link, size, remove);
     attachmentList.append(item);
   }
+  subitems.decorate(row, task);
   updateAttachmentRow(task.id, row);
   return row;
 }
@@ -142,6 +171,24 @@ function setNoteExpanded(id, expanded) {
   else collapsedNotes.add(id);
   try { localStorage.setItem(NOTE_COLLAPSE_KEY, JSON.stringify([...collapsedNotes])); }
   catch { /* Collapsing still works when browser storage is unavailable. */ }
+}
+
+function setAttachmentsExpanded(id, expanded) {
+  if (expanded) expandedAttachments.add(id);
+  else expandedAttachments.delete(id);
+  try { localStorage.setItem(ATTACHMENT_EXPAND_KEY, JSON.stringify([...expandedAttachments])); }
+  catch { /* Expanding still works when browser storage is unavailable. */ }
+}
+
+function collapseTaskDetails(id) {
+  const row = document.querySelector(`.task:not(.drag-overlay)[data-task-id="${CSS.escape(id)}"]`);
+  if (!row?.querySelector('.task-note > .note-body:not([hidden]), .task-attachments:not([hidden]) > .attachment-list:not([hidden])')) return;
+  const before = positions();
+  setNoteExpanded(id, false);
+  setAttachmentsExpanded(id, false);
+  closeMenu();
+  render(before);
+  focusTask(id);
 }
 
 function noteFor(task) {
@@ -436,7 +483,7 @@ function animateRows(before) {
 }
 
 function render(before = new Map()) {
-  const focusedEditor = document.activeElement?.matches('.note-input, .task-text-input') ? {
+  const focusedEditor = document.activeElement?.matches('.note-input, .task-text-input, .subitem-input') ? {
     id: document.activeElement.closest('.task').dataset.taskId,
     className: document.activeElement.classList[0],
     start: document.activeElement.selectionStart,
@@ -465,7 +512,7 @@ function render(before = new Map()) {
       editor.focus({ preventScroll: true });
       editor.setSelectionRange(focusedEditor.start, focusedEditor.end, focusedEditor.direction);
       editor.scrollTop = focusedEditor.scroll;
-    } else focusTask(focusedEditor.id, focusedEditor.className);
+    } else focusTask(focusedEditor.id, focusedEditor.className === 'subitem-input' ? 'subitem-button' : focusedEditor.className);
   }
 }
 
@@ -492,8 +539,10 @@ function receiveTasks(next) {
   const focusedControl = document.activeElement?.matches('.task, .task button') ? document.activeElement : null;
   const focusedId = focusedControl?.closest('.task').dataset.taskId;
   const focusedClass = focusedControl?.matches('button') ? focusedControl.classList[0] : null;
+  const focusedSubitemId = focusedControl?.closest('.subitem')?.dataset.subitemId;
   closeMenu();
   tasks = next;
+  subitems.prune();
   for (const [id, state] of attachmentStates) if (!state.busy && !tasks.some(task => task.id === id)) attachmentStates.delete(id);
   for (const id of noteDrafts.keys()) if (!tasks.some(task => task.id === id)) noteDrafts.delete(id);
   for (const id of taskTextDrafts.keys()) if (!tasks.some(task => task.id === id)) taskTextDrafts.delete(id);
@@ -503,8 +552,17 @@ function receiveTasks(next) {
     try { localStorage.setItem(NOTE_COLLAPSE_KEY, JSON.stringify([...collapsedNotes])); }
     catch { /* The current view still reflects the deletion. */ }
   }
+  let attachmentExpansionChanged = false;
+  for (const id of expandedAttachments) if (!tasks.some(task => task.id === id && task.attachments?.length)) {
+    expandedAttachments.delete(id);
+    attachmentExpansionChanged = true;
+  }
+  if (attachmentExpansionChanged) {
+    try { localStorage.setItem(ATTACHMENT_EXPAND_KEY, JSON.stringify([...expandedAttachments])); }
+    catch { /* The current view still reflects the deletion. */ }
+  }
   render(before);
-  if (focusedId) focusTask(focusedId, focusedClass);
+  if (focusedId) focusTask(focusedId, focusedClass, focusedSubitemId);
 }
 
 function applyDeferredTasks() {
@@ -556,6 +614,8 @@ function openMenu(id, anchor, x, y) {
   menu.hidden = false;
   for (const button of menu.querySelectorAll('[data-priority]')) button.setAttribute('aria-checked', String(button.dataset.priority === task.priority));
   $('#delete-task').setAttribute('aria-label', `Delete ${task.text}`);
+  $('#add-subitem').setAttribute('aria-label', `Add sub-item to ${task.text}`);
+  $('#add-subitem').disabled = (task.subitems?.length || 0) >= MAX_SUBITEMS_PER_TASK;
   const rect = menu.getBoundingClientRect();
   menu.style.left = `${Math.max(8, Math.min(x, window.innerWidth - rect.width - 8))}px`;
   menu.style.top = `${Math.max(8, Math.min(y, window.innerHeight - rect.height - 8))}px`;
@@ -565,6 +625,7 @@ function openMenu(id, anchor, x, y) {
 document.addEventListener('click', event => {
   const row = event.target.closest('.task:not(.drag-overlay)');
   if (!row || drag || settling) return;
+  if (event.target.closest('.task-subitems')) return;
   if (event.target.closest('.task-text-cancel')) { cancelTaskText(row.dataset.taskId); return; }
   if (event.target.closest('.note-button')) { openNote(row.dataset.taskId); return; }
   if (event.target.closest('.note-toggle')) {
@@ -573,6 +634,13 @@ document.addEventListener('click', event => {
     setNoteExpanded(id, expanded);
     render(positions());
     document.querySelector(`[data-task-id="${CSS.escape(id)}"] .note-toggle`)?.focus({ preventScroll: true });
+    return;
+  }
+  if (event.target.closest('.attachments-toggle')) {
+    const id = row.dataset.taskId;
+    setAttachmentsExpanded(id, !expandedAttachments.has(id));
+    render(positions());
+    focusTask(id, 'attachments-toggle');
     return;
   }
   if (event.target.closest('.note-cancel')) { cancelNote(row.dataset.taskId); return; }
@@ -587,6 +655,16 @@ document.addEventListener('click', event => {
   }
   const remove = event.target.closest('.attachment-remove');
   if (remove) { void removeAttachment(row.dataset.taskId, remove.dataset.attachmentId); return; }
+  const link = event.target.closest('.attachment-link');
+  if (link) {
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    const file = tasks.find(task => task.id === row.dataset.taskId)?.attachments?.find(file => file.id === link.dataset.attachmentId);
+    if (file && attachmentPreviewKind(file)) {
+      event.preventDefault();
+      openAttachmentPreview(file, link.href, link);
+    }
+    return;
+  }
   if (event.target.closest('.check-button')) {
     const task = tasks.find(task => task.id === row.dataset.taskId);
     if (!task) return;
@@ -594,17 +672,20 @@ document.addEventListener('click', event => {
     if (task.completed) setSectionExpanded(task.priority === 'later' ? 'later' : 'main', true);
     change({ type: 'complete', id: task.id, completed: !task.completed }, `${task.text} ${task.completed ? 'marked incomplete' : 'completed'}.`);
     focusTask(task.id, 'check-button');
+    return;
   }
   if (event.target.closest('.menu-trigger')) {
     const trigger = $('.menu-trigger', row);
     if (menuTask === row.dataset.taskId && !menu.hidden) { closeMenu(true); return; }
     const rect = trigger.getBoundingClientRect();
     openMenu(row.dataset.taskId, trigger, rect.right - 268, rect.bottom + 6);
+    return;
   }
+  if (!event.target.closest('button, a, input, textarea, select, label, form')) collapseTaskDetails(row.dataset.taskId);
 });
 
 document.addEventListener('contextmenu', event => {
-  if (event.target.closest('.attachment-list, .attachment-status, .task-note')) return;
+  if (event.target.closest('.task-attachments, .attachment-status, .task-note, .task-subitems')) return;
   const row = event.target.closest('.task:not(.drag-overlay)');
   if (!row) return;
   event.preventDefault();
@@ -624,6 +705,8 @@ menu.addEventListener('click', event => {
     const label = priority === 'now' ? 'Now' : priority === 'later' ? 'Later' : 'Today';
     change({ type: 'priority', id, priority }, task.completed ? `${task.text} priority set to ${label}.` : `${task.text} moved to ${label}.`);
     focusTask(id, 'menu-trigger');
+  } else if (button.id === 'add-subitem') {
+    subitems.open(id);
   } else if (button.id === 'delete-task') {
     change({ type: 'delete', id }, `Deleted ${task.text}.`);
     input.focus({ preventScroll: true });
@@ -631,7 +714,7 @@ menu.addEventListener('click', event => {
 });
 
 menu.addEventListener('keydown', event => {
-  const buttons = [...menu.querySelectorAll('button')];
+  const buttons = [...menu.querySelectorAll('button:not(:disabled)')];
   const index = buttons.indexOf(document.activeElement);
   if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
     event.preventDefault();
@@ -684,7 +767,7 @@ document.addEventListener('keydown', keyboardMove);
 document.addEventListener('pointerdown', event => {
   const row = event.target.closest('.task:not(.drag-overlay)');
   if (!row || event.button !== 0 || drag || settling) return;
-  if (event.target.closest('button, a, input, textarea, .attachment-list, .attachment-status, .task-note')) return;
+  if (event.target.closest('button, a, input, textarea, select, label, form, .task-attachments, .attachment-status, .task-note, .task-subitems')) return;
   const task = tasks.find(task => task.id === row.dataset.taskId);
   if (!task) return;
   if (!task.completed) event.preventDefault();
@@ -809,6 +892,7 @@ function finishDrag(cancel = false) {
 
 document.addEventListener('pointerup', event => {
   if (event.pointerId !== drag?.pointerId) return;
+  const collapseId = !drag.active && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 5 ? drag.id : null;
   const tap = !drag.active && drag.textTap && performance.now() - drag.startedAt < 500
     && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 5
     ? { id: drag.id, time: performance.now(), x: event.clientX, y: event.clientY, pointerType: event.pointerType }
@@ -818,7 +902,10 @@ document.addEventListener('pointerup', event => {
     && tap.time - lastTextTap.time < 400 && Math.hypot(tap.x - lastTextTap.x, tap.y - lastTextTap.y) < 24) {
     lastTextTap = null;
     openTaskText(tap.id);
-  } else lastTextTap = tap;
+  } else {
+    lastTextTap = tap;
+    if (collapseId) collapseTaskDetails(collapseId);
+  }
 });
 document.addEventListener('pointercancel', () => finishDrag(true));
 document.addEventListener('lostpointercapture', event => { if (event.pointerId === drag?.pointerId) finishDrag(true); });

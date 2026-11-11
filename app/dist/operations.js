@@ -1,9 +1,10 @@
 import { normalizeTasks, updatePriority, deleteTask, moveTask, sectionForTask } from './state.js';
 import { MAX_NOTE_LENGTH, normalizeNote } from './notes.js';
 import { normalizeTimestamp } from './completion.js';
+import { MAX_SUBITEMS_PER_TASK, MAX_SUBITEM_TEXT_LENGTH } from './subitems.js';
 
 export const MAX_TASKS = 1000;
-export const MAX_TASK_TEXT_LENGTH = 500;
+export const MAX_TASK_TEXT_LENGTH = MAX_SUBITEM_TEXT_LENGTH;
 const validId = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value);
 const priorities = ['now', 'today', 'later'];
 
@@ -31,6 +32,20 @@ export function validateOperation(action) {
       return { type: 'add', task: newTask(action.task) };
     case 'text':
       return { type: 'text', id: requireId(action.id), text: taskText(action.text) };
+    case 'subitem-add': {
+      if (!action.subitem || typeof action.subitem !== 'object' || Array.isArray(action.subitem)) {
+        throw new TypeError('Invalid sub-item.');
+      }
+      return { type: 'subitem-add', id: requireId(action.id),
+        subitem: { id: requireId(action.subitem.id), text: taskText(action.subitem.text), completed: false } };
+    }
+    case 'subitem-text':
+      return { type: 'subitem-text', id: requireId(action.id), subitemId: requireId(action.subitemId), text: taskText(action.text) };
+    case 'subitem-complete':
+      if (typeof action.completed !== 'boolean') throw new TypeError('Invalid completion value.');
+      return { type: 'subitem-complete', id: requireId(action.id), subitemId: requireId(action.subitemId), completed: action.completed };
+    case 'subitem-delete':
+      return { type: 'subitem-delete', id: requireId(action.id), subitemId: requireId(action.subitemId) };
     case 'priority':
       if (!priorities.includes(action.priority)) throw new TypeError('Invalid priority.');
       return { type: 'priority', id: requireId(action.id), priority: action.priority };
@@ -84,6 +99,33 @@ export function applyOperation(tasks, input) {
       const task = tasks.find(item => item.id === action.id);
       if (!task || task.text === action.text) return tasks;
       return tasks.map(item => item.id === action.id ? { ...item, text: action.text } : item);
+    }
+    case 'subitem-add': {
+      const task = tasks.find(item => item.id === action.id);
+      if (!task || task.subitems?.some(item => item.id === action.subitem.id)) return tasks;
+      if ((task.subitems?.length || 0) >= MAX_SUBITEMS_PER_TASK) {
+        throw new TypeError(`Each task can have up to ${MAX_SUBITEMS_PER_TASK} sub-items.`);
+      }
+      return tasks.map(item => item.id === action.id
+        ? { ...item, subitems: [...(item.subitems || []), action.subitem] } : item);
+    }
+    case 'subitem-text':
+    case 'subitem-complete':
+    case 'subitem-delete': {
+      const task = tasks.find(item => item.id === action.id);
+      const subitem = task?.subitems?.find(item => item.id === action.subitemId);
+      if (!subitem) return tasks;
+      if (action.type === 'subitem-text' && subitem.text === action.text
+        || action.type === 'subitem-complete' && subitem.completed === action.completed) return tasks;
+      const subitems = action.type === 'subitem-delete'
+        ? task.subitems.filter(item => item.id !== action.subitemId)
+        : task.subitems.map(item => item.id === action.subitemId
+          ? { ...item, ...(action.type === 'subitem-text' ? { text: action.text } : { completed: action.completed }) } : item);
+      return tasks.map(item => {
+        if (item.id !== action.id) return item;
+        const { subitems: previous, ...rest } = item;
+        return { ...rest, ...(subitems.length ? { subitems } : {}) };
+      });
     }
     case 'complete': {
       const task = tasks.find(item => item.id === action.id);

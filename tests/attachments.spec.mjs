@@ -74,6 +74,13 @@ async function attachFiles(page, text, files) {
   await (await chooser).setFiles(files);
 }
 
+async function expandAttachments(page, text) {
+  const toggle = taskRow(page, text).locator('.attachments-toggle');
+  await expect(toggle).toBeVisible();
+  if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+}
+
 test.beforeEach(async ({ request }) => {
   const response = await request.get('/api/list');
   expect(response.status()).toBe(200);
@@ -190,12 +197,19 @@ test('files upload from the task button, sync to another device, download, and r
       { name: 'details.csv', mimeType: 'text/csv', buffer: Buffer.from('item,done\nexample,false') },
     ]);
     for (const device of [page, other]) {
+      await expect(taskRow(device, 'Shared attachments').locator('.attachments-toggle')).toHaveAttribute('aria-expanded', 'false');
+      await expect(device.getByRole('link', { name: 'notes.txt', exact: true })).toBeHidden();
+      await expandAttachments(device, 'Shared attachments');
       await expect(device.getByRole('link', { name: 'notes.txt', exact: true })).toBeVisible();
       await expect(device.getByRole('link', { name: 'details.csv', exact: true })).toBeVisible();
     }
-    const download = other.waitForEvent('download');
     await other.getByRole('link', { name: 'notes.txt', exact: true }).click();
+    const preview = other.getByRole('dialog', { name: 'notes.txt', exact: true });
+    await expect(preview.locator('.preview-text')).toHaveText('Notes from a laptop');
+    const download = other.waitForEvent('download');
+    await preview.getByRole('link', { name: 'Download notes.txt', exact: true }).click();
     expect((await download).suggestedFilename()).toBe('notes.txt');
+    await preview.getByRole('button', { name: 'Close preview', exact: true }).click();
     await expect(other.locator('.drag-overlay')).toHaveCount(0);
 
     await other.reload();
@@ -260,6 +274,7 @@ test('a task with attachments still reorders by dragging and retains its file', 
   await attachFiles(page, 'Drag this file task', [
     { name: 'attached.txt', mimeType: 'text/plain', buffer: Buffer.from('Still attached after moving') },
   ]);
+  await expandAttachments(page, 'Drag this file task');
   await expect(page.getByRole('link', { name: 'attached.txt', exact: true })).toBeVisible();
   // Uploading changes row heights; measure the destination after it finishes moving.
   await page.waitForFunction(() => document.getAnimations().every(animation => animation.playState === 'finished'));
@@ -276,4 +291,149 @@ test('a task with attachments still reorders by dragging and retains its file', 
   await page.reload();
   await saved(page);
   await expect(taskRow(page, 'Drag this file task').getByRole('link', { name: 'attached.txt', exact: true })).toBeVisible();
+});
+
+test('clicking the task title or open space collapses every detail while preserving a note draft', async ({ page, request }) => {
+  const text = 'Collapse the task details';
+  const task = await createTask(request, text);
+  await mutate(request, { type: 'note', id: task.id, note: 'Saved note' });
+  expect((await upload(request, task.id, randomUUID(), 'reference.txt', Buffer.from('Reference'))).status()).toBe(200);
+  await page.goto('/');
+  await saved(page);
+  const row = page.locator(`.task:not(.drag-overlay)[data-task-id="${task.id}"]`);
+  const note = row.getByRole('textbox', { name: `Note for ${text}`, exact: true });
+  const attachments = row.locator('.attachment-list');
+  await expandAttachments(page, text);
+  await note.fill('An unfinished note draft');
+  await expect(note).toBeFocused();
+  await expect(attachments).toBeVisible();
+  await row.locator('.task-text').click();
+  await expect(note).toBeHidden();
+  await expect(attachments).toBeHidden();
+  await expect(row.locator('.note-toggle')).toHaveAttribute('aria-expanded', 'false');
+  await expect(row.locator('.attachments-toggle')).toHaveAttribute('aria-expanded', 'false');
+  await mutate(request, { type: 'priority', id: task.id, priority: 'now' });
+  await expect(row).toHaveClass(/is-now/);
+  await expect(note).toBeHidden();
+  await expect(attachments).toBeHidden();
+
+  await row.getByRole('button', { name: `Show note for ${text}`, exact: true }).click();
+  await expect(note).toHaveValue('An unfinished note draft');
+  await note.click();
+  await expect(note).toBeFocused();
+  await expandAttachments(page, text);
+  const header = await row.locator('.note-header').boundingBox();
+  await page.mouse.click(header.x + header.width / 2, header.y + header.height / 2);
+  await expect(note).toBeHidden();
+  await expect(attachments).toBeHidden();
+
+  await row.getByRole('button', { name: `Show note for ${text}`, exact: true }).click();
+  await expandAttachments(page, text);
+  await row.click({ position: { x: 2, y: 10 } });
+  await expect(note).toBeHidden();
+  await expect(attachments).toBeHidden();
+  await row.locator('.task-text').dblclick();
+  await expect(row.getByRole('textbox', { name: 'Task text', exact: true })).toBeFocused();
+  await row.getByRole('button', { name: 'Cancel task text', exact: true }).click();
+  await expect(page.locator('.drag-overlay')).toHaveCount(0);
+  await page.reload();
+  await saved(page);
+  await expect(row.locator('.attachments-toggle')).toHaveAttribute('aria-expanded', 'false');
+  await expect(row.locator('.note-toggle')).toHaveAttribute('aria-expanded', 'false');
+  expect((await (await request.get('/api/list')).json()).tasks[0].note).toBe('Saved note');
+});
+
+test('text attachments open a safe mobile preview with download, close, and Escape controls', async ({ page, request }) => {
+  const text = 'Preview a text attachment';
+  const task = await createTask(request, text);
+  const contents = 'First line\n<script>window.attachmentScriptRan = true</script>\n<b>Plain text</b>';
+  expect((await upload(request, task.id, randomUUID(), 'résumé.txt', Buffer.from(contents))).status()).toBe(200);
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto('/');
+  await saved(page);
+  await expandAttachments(page, text);
+  const link = taskRow(page, text).getByRole('link', { name: 'résumé.txt', exact: true });
+  await link.click();
+  const preview = page.getByRole('dialog', { name: 'résumé.txt', exact: true });
+  await expect(preview).toBeVisible();
+  await expect(preview.locator('.preview-text')).toHaveText(contents);
+  await expect(preview.locator('script, b')).toHaveCount(0);
+  expect(await page.evaluate(() => window.attachmentScriptRan)).toBeUndefined();
+  const bounds = await preview.boundingBox();
+  expect(bounds.x).toBeGreaterThanOrEqual(0);
+  expect(bounds.x + bounds.width).toBeLessThanOrEqual(375);
+  const download = page.waitForEvent('download');
+  await preview.getByRole('link', { name: 'Download résumé.txt', exact: true }).click();
+  expect((await download).suggestedFilename()).toBe('résumé.txt');
+  await expect(preview).toBeVisible();
+  await mutate(request, { type: 'priority', id: task.id, priority: 'now' });
+  await expect(taskRow(page, text)).toHaveClass(/is-now/);
+  await page.keyboard.press('Escape');
+  await expect(preview).toBeHidden();
+  await expect(link).toBeFocused();
+  await expect(taskRow(page, text).locator('.attachment-list')).toBeVisible();
+  await link.click();
+  await expect(preview.locator('.preview-text')).toHaveText(contents);
+  await preview.getByRole('button', { name: 'Close preview', exact: true }).click();
+  await expect(preview).toBeHidden();
+  await expect(link).toBeFocused();
+});
+
+test('unsupported attachments download directly without opening a preview', async ({ page, request }) => {
+  const text = 'Download an archive';
+  const task = await createTask(request, text);
+  expect((await upload(request, task.id, randomUUID(), 'archive.zip', Buffer.from([80, 75, 5, 6]), 'application/zip')).status()).toBe(200);
+  await page.goto('/');
+  await saved(page);
+  await expandAttachments(page, text);
+  const download = page.waitForEvent('download');
+  await taskRow(page, text).getByRole('link', { name: 'archive.zip', exact: true }).click();
+  expect((await download).suggestedFilename()).toBe('archive.zip');
+  await expect(page.getByRole('dialog')).toBeHidden();
+  await expect(taskRow(page, text).locator('.attachment-list')).toBeVisible();
+});
+
+test('image and PDF files use the popup preview', async ({ page, request }) => {
+  const text = 'Preview image and PDF files';
+  const task = await createTask(request, text);
+  const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII=', 'base64');
+  const pdf = Buffer.from('%PDF-1.1\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF');
+  expect((await upload(request, task.id, randomUUID(), 'pixel.png', image, 'image/png')).status()).toBe(200);
+  expect((await upload(request, task.id, randomUUID(), 'document.pdf', pdf, 'application/pdf')).status()).toBe(200);
+  await page.goto('/');
+  await saved(page);
+  await expandAttachments(page, text);
+  await taskRow(page, text).getByRole('link', { name: 'pixel.png', exact: true }).click();
+  const imagePreview = page.getByRole('dialog', { name: 'pixel.png', exact: true });
+  const previewImage = imagePreview.getByRole('img', { name: 'pixel.png', exact: true });
+  await expect(previewImage).toBeVisible();
+  await expect.poll(() => previewImage.evaluate(image => image.naturalWidth)).toBe(1);
+  await imagePreview.getByRole('button', { name: 'Close preview', exact: true }).click();
+  await taskRow(page, text).getByRole('link', { name: 'document.pdf', exact: true }).click();
+  const pdfPreview = page.getByRole('dialog', { name: 'document.pdf', exact: true });
+  const frame = pdfPreview.locator('iframe[title="Preview of document.pdf"]');
+  await expect(frame).toBeVisible();
+  await expect(frame).toHaveAttribute('src', /^blob:/);
+  await expect(pdfPreview.getByRole('link', { name: 'Download document.pdf', exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(pdfPreview).toBeHidden();
+});
+
+test('a preview load error keeps the download control available', async ({ page, request }) => {
+  const text = 'Preview after a network error';
+  const task = await createTask(request, text);
+  const attachmentId = randomUUID();
+  expect((await upload(request, task.id, attachmentId, 'retry.txt', Buffer.from('Available to download'))).status()).toBe(200);
+  await page.goto('/');
+  await saved(page);
+  await expandAttachments(page, text);
+  await page.route(`**${filePath(task.id, attachmentId)}`, route => route.fulfill({ status: 503 }), { times: 1 });
+  await taskRow(page, text).getByRole('link', { name: 'retry.txt', exact: true }).click();
+  const preview = page.getByRole('dialog', { name: 'retry.txt', exact: true });
+  await expect(preview.getByRole('alert')).toBeVisible();
+  const download = page.waitForEvent('download');
+  await preview.getByRole('link', { name: 'Download retry.txt', exact: true }).click();
+  expect((await download).suggestedFilename()).toBe('retry.txt');
+  await preview.getByRole('button', { name: 'Close preview', exact: true }).click();
+  await expect(preview).toBeHidden();
 });

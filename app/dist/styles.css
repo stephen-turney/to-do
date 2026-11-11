@@ -70,15 +70,48 @@ h1 { font-family: 'Manrope', sans-serif; font-size: clamp(48px, 8vw, 76px); lett
 .task.has-attachments > .check-button, .task.has-note > .check-button { margin-top: 4px; }
 .note-button { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 5px; background: transparent; color: var(--muted); flex-shrink: 0; font-size: 21px; font-weight: 400; line-height: 1; }
 .note-button:hover { background: var(--surface-hover); color: var(--text); }
-.task-note { margin: 9px 0 3px var(--note-indent); padding-left: var(--note-padding); border-left: 1px solid var(--border); min-width: 0; cursor: auto; }
-.note-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; }
+.subitem-button { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 5px; background: transparent; color: var(--muted); flex-shrink: 0; }
+.subitem-button:hover { background: var(--surface-hover); color: var(--text); }
+.subitem-button svg { width: 17px; height: 17px; }
+.subitem-button:disabled, .subitem-action:disabled { opacity: .45; cursor: default; }
+.task.has-subitems { align-items: flex-start; }
+.task.has-subitems > .check-button { margin-top: 4px; }
+.task-subitems { margin: 10px 0 4px var(--note-indent); padding-left: var(--note-padding); border-left: 1px solid var(--border); min-width: 0; cursor: auto; }
+.subitems-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 3px 0 7px; color: var(--muted); font-size: 10px; line-height: 1.5; }
+.subitems-progress { margin-left: auto; font-size: 9px; }
+.subitem-list { list-style: none; padding: 0; margin: 0; }
+.subitem { display: flex; align-items: center; gap: 9px; min-height: 36px; }
+.subitem-check { display: grid; place-items: center; width: 17px; height: 17px; padding: 0; border: 1.5px solid var(--border-strong); border-radius: 4px; background: transparent; flex-shrink: 0; }
+.subitem-check svg { width: 12px; height: 12px; stroke-width: 2; opacity: 0; }
+.subitem-check:hover { border-color: var(--focus); background: var(--surface-hover); }
+.subitem-check[aria-checked='true'] { background: var(--text-secondary); border-color: var(--text-secondary); color: var(--background); }
+.subitem-check[aria-checked='true'] svg { opacity: 1; }
+.subitem-text { flex: 1; min-width: 0; padding: 5px 0; border: 0; border-radius: 3px; background: transparent; color: var(--text-secondary); text-align: left; overflow-wrap: anywhere; font-size: 12px; line-height: 1.5; }
+.subitem-text:hover { color: var(--text); }
+.subitem.is-complete .subitem-text { color: var(--text-completed); text-decoration: line-through; text-decoration-color: var(--border-strong); }
+.subitem-delete { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; flex-shrink: 0; border: 0; border-radius: 5px; background: transparent; color: var(--muted); }
+.subitem-delete:hover { background: var(--surface-hover); color: var(--text); }
+.subitem-delete svg { width: 14px; height: 14px; }
+.subitem-add { margin-top: 4px; padding: 5px 0; border: 0; border-radius: 3px; background: transparent; color: var(--muted); text-align: left; font-size: 11px; }
+.subitem-add:hover { color: var(--text); }
+.subitem-form { display: flex; align-items: center; gap: 5px; flex: 1; min-width: 0; padding: 5px 0; }
+.subitem-input { width: 100%; min-width: 0; border: 1px solid var(--border-strong); border-radius: 5px; padding: 6px 7px; background: var(--surface-subtle); color: var(--text); font-size: 12px; line-height: 1.5; }
+.subitem-input:focus { outline: 2px solid var(--focus); outline-offset: 1px; }
+.subitem-form button { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; flex-shrink: 0; border: 1px solid var(--border); border-radius: 5px; background: var(--surface-raised); }
+.subitem-form button:hover { background: var(--surface-hover); }
+.subitem-form button:disabled { opacity: .45; cursor: default; }
+.subitem-limit { margin: 3px 0; font-size: 10px; line-height: 1.5; color: var(--muted); }
+.subitem-form svg, .subitem-action svg { width: 16px; height: 16px; }
+.task-note, .task-attachments { margin: 9px 0 3px var(--note-indent); padding-left: var(--note-padding); border-left: 1px solid var(--border); min-width: 0; cursor: auto; }
+.task-note + .task-attachments { margin-top: 3px; }
+.note-header, .attachments-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; }
 .note-delete { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; flex-shrink: 0; border: 0; border-radius: 5px; background: transparent; color: var(--muted); }
 .note-delete:hover { background: var(--surface-hover); color: var(--text); }
 .note-delete svg { width: 16px; height: 16px; }
-.note-toggle { display: flex; align-items: center; gap: 4px; padding: 2px 0; border: 0; border-radius: 3px; background: transparent; color: var(--muted); font-size: 10px; line-height: 1.5; }
-.note-toggle:hover { color: var(--text); }
-.note-toggle svg { width: 12px; height: 12px; transition: transform .14s; }
-.note-toggle[aria-expanded='true'] svg { transform: rotate(90deg); }
+.note-toggle, .attachments-toggle { display: flex; align-items: center; gap: 4px; padding: 2px 0; border: 0; border-radius: 3px; background: transparent; color: var(--muted); font-size: 10px; line-height: 1.5; }
+.note-toggle:hover, .attachments-toggle:hover { color: var(--text); }
+.note-toggle svg, .attachments-toggle svg { width: 12px; height: 12px; transition: transform .14s; }
+.note-toggle[aria-expanded='true'] svg, .attachments-toggle[aria-expanded='true'] svg { transform: rotate(90deg); }
 .note-body { padding-top: 6px; }
 .note-input { display: block; width: 100%; min-height: 88px; resize: vertical; border: 1px solid var(--border); border-radius: 7px; padding: 9px 10px; background: var(--surface-subtle); color: var(--text); font-size: 12px; line-height: 1.6; outline: none; }
 .note-input:focus { border-color: var(--focus); box-shadow: 0 0 0 2px #ffffff18; }
@@ -90,8 +123,7 @@ h1 { font-family: 'Manrope', sans-serif; font-size: clamp(48px, 8vw, 76px); lett
 .attach-button svg { width: 17px; height: 17px; }
 .attach-button:hover { background: var(--surface-hover); color: var(--text); }
 .attach-button:disabled, .attachment-remove:disabled { cursor: progress; opacity: .45; }
-.attachment-list { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; list-style: none; padding: 0; margin: 7px 0 0; cursor: auto; }
-.has-note .attachment-list { margin-left: calc(var(--note-indent) + var(--note-padding) + 1px); }
+.attachment-list { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; list-style: none; padding: 0; margin: 6px 0 0; cursor: auto; }
 .attachment { display: flex; align-items: center; gap: 7px; max-width: 100%; border: 1px solid var(--border); background: var(--surface-raised); border-radius: 6px; padding: 4px 5px 4px 8px; }
 .attachment-link { display: flex; align-items: center; gap: 6px; color: var(--text-secondary); font-size: 11px; text-decoration: none; min-width: 0; }
 .attachment-link:hover { text-decoration: underline; }

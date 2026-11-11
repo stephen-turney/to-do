@@ -8,6 +8,7 @@
     <title>TO DO</title>
     <link rel="icon" type="image/svg+xml" href="./favicon.svg">
     <link rel="stylesheet" href="./styles.css">
+    <link rel="stylesheet" href="./attachment-preview.css">
     <script type="module" src="./app.js"></script>
   </head>
   <body>
@@ -69,6 +70,7 @@
       <button type="button" role="menuitemradio" aria-label="Today" aria-checked="false" data-priority="today"><span class="priority-dot today-dot"></span><span>Today</span><span class="menu-check" aria-hidden="true">✓</span></button>
       <button type="button" role="menuitemradio" aria-label="Later" aria-checked="false" data-priority="later"><span class="priority-dot later-dot"></span><span>Later</span><span class="menu-check" aria-hidden="true">✓</span></button>
       <div class="menu-divider" role="separator"></div>
+      <button type="button" class="subitem-action" role="menuitem" id="add-subitem"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 5h12M4 10h7M4 15h5M15 12v6M12 15h6"/></svg><span>Add sub-item</span></button>
       <button type="button" class="delete-action" role="menuitem" id="delete-task"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 5h12M8 5V3h4v2M6 5l1 12h6l1-12M9 8v6m2-6v6"/></svg><span>Delete item</span></button>
     </div>
   </body>

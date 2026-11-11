@@ -70,7 +70,9 @@ test('double-click editing saves plain task text across devices and reloads whil
     await page.reload();
     await saved(page);
     await expect(rowById(page, id).locator('.task-text')).toHaveText(renamed);
+    await rowById(page, id).getByRole('button', { name: `Show note for ${renamed}`, exact: true }).click();
     await expect(rowById(page, id).locator('.note-input')).toHaveValue('Keep the note with its task');
+    await rowById(page, id).getByRole('button', { name: `Show attachments for ${renamed}`, exact: true }).click();
     await expect(rowById(page, id).getByRole('link', { name: 'reference.txt', exact: true })).toBeVisible();
     await expect(rowById(page, id).locator('.task-text b')).toHaveCount(0);
   } finally {
