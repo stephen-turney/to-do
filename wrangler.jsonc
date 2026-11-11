@@ -1,7 +1,18 @@
 {
   "name": "to-do",
+  "main": "src/worker.js",
   "compatibility_date": "2026-11-11",
   "assets": {
-    "directory": "./app/dist"
+    "directory": "./app/dist",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*"]
+  },
+  "durable_objects": {
+    "bindings": [
+      { "name": "TODO_LIST", "class_name": "SharedList" }
+    ]
+  },
+  "exports": {
+    "SharedList": { "type": "durable-object", "storage": "sqlite" }
   }
 }

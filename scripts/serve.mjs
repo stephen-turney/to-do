@@ -1,22 +1,15 @@
-import http from 'node:http';
-import { readFile } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import path from 'node:path';
 
-const root = fileURLToPath(new URL('../app/dist/', import.meta.url));
-const port = Number(process.env.PORT || 5173);
-const types = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml' };
-const server = http.createServer(async (request, response) => {
-  try {
-    const pathname = decodeURIComponent(new URL(request.url, 'http://localhost').pathname);
-    const filename = path.resolve(root, `.${pathname === '/' ? '/index.html' : pathname}`);
-    if (!filename.startsWith(root)) throw new Error('Invalid path');
-    const content = await readFile(filename);
-    response.writeHead(200, { 'Content-Type': `${types[path.extname(filename)] || 'application/octet-stream'}; charset=utf-8`, 'Cache-Control': 'no-store' });
-    response.end(content);
-  } catch {
-    response.writeHead(404, { 'Content-Type': 'text/plain' });
-    response.end('Not found');
-  }
-});
-server.listen(port, '127.0.0.1', () => console.log(`Local: http://127.0.0.1:${port}`));
+// Run the real Worker and Durable Object locally; local data stays on this device.
+const cli = fileURLToPath(new URL('../node_modules/wrangler/bin/wrangler.js', import.meta.url));
+const args = process.argv.slice(2);
+const port = args.some(arg => arg === '--port' || arg.startsWith('--port=')) ? [] : ['--port', process.env.PORT || '5173'];
+const child = spawn(process.execPath, [
+  cli, 'dev', '--ip', '127.0.0.1', ...port,
+  '--show-interactive-dev-session=false', ...args,
+], { stdio: 'inherit', env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } });
+
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(signal));
+child.on('error', error => { console.error(error.message); process.exitCode = 1; });
+child.on('exit', code => process.exit(code ?? 0));

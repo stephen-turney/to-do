@@ -7,3 +7,4 @@ playwright-report/
 !.env.example
 .sites-runtime/
 .sites-checkout/
+.wrangler/

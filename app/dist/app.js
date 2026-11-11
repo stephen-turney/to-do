@@ -1,4 +1,5 @@
-import { STORAGE_KEY, normalizeTasks, addTask, updatePriority, toggleTask, deleteTask, moveTask } from './state.js';
+import { createTask, moveTask } from './state.js';
+import { SharedListClient } from './sync.js';
 
 const $ = (selector, parent = document) => parent.querySelector(selector);
 const lists = { main: $('#main-list'), later: $('#later-list') };
@@ -6,14 +7,12 @@ const input = $('#new-task');
 const menu = $('#priority-menu');
 const motion = () => matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 220;
 let tasks = [];
-let storageAvailable = true;
+let syncStatus = { state: 'loading', pending: 0 };
 let menuTask = null;
 let menuAnchor = null;
 let drag = null;
 let settling = false;
-
-try { tasks = normalizeTasks(JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]')); }
-catch { storageAvailable = false; }
+let deferredTasks = null;
 
 const icon = (content, className = '') => `<svg class="${className}" viewBox="0 0 20 20" aria-hidden="true">${content}</svg>`;
 const checkIcon = icon('<path d="m5 10 3.2 3.2L15 6.5"/>');
@@ -74,22 +73,47 @@ function render(before = new Map()) {
 
 function updateSaveStatus() {
   const status = $('#save-status');
-  status.classList.toggle('has-error', !storageAvailable);
-  status.innerHTML = `<span class="save-dot"></span>${storageAvailable ? 'Saved on this device' : 'Storage unavailable — this session only'}`;
+  const labels = {
+    loading: 'Connecting…',
+    saving: 'Saving…',
+    saved: 'Saved to site',
+    offline: syncStatus.pending ? 'Offline — changes pending' : 'Reconnecting…',
+    error: 'Could not save change',
+  };
+  status.classList.toggle('has-error', ['offline', 'error'].includes(syncStatus.state));
+  status.innerHTML = `<span class="save-dot"></span>${labels[syncStatus.state] || labels.loading}`;
 }
 
-function save() {
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(tasks)); storageAvailable = true; }
-  catch { storageAvailable = false; }
-  updateSaveStatus();
-}
-
-function change(next, message) {
+function receiveTasks(next) {
+  if (drag || settling) { deferredTasks = next; return; }
+  if (JSON.stringify(next) === JSON.stringify(tasks)) return;
   const before = positions();
+  const focusedButton = document.activeElement?.closest('.task button');
+  const focusedId = focusedButton?.closest('.task').dataset.taskId;
+  const focusedClass = focusedButton?.classList[0];
+  closeMenu();
   tasks = next;
-  save();
   render(before);
+  if (focusedId && focusedClass) document.querySelector(`[data-task-id="${CSS.escape(focusedId)}"] .${focusedClass}`)?.focus({ preventScroll: true });
+}
+
+function applyDeferredTasks() {
+  if (deferredTasks && !drag && !settling) {
+    const next = deferredTasks;
+    deferredTasks = null;
+    receiveTasks(next);
+  }
+}
+
+function change(action, message) {
+  sync.dispatch(action);
   if (message) announce(message);
+}
+
+function moveAction(next, id, section) {
+  const group = next.filter(task => (task.priority === 'later') === (section === 'later'));
+  const index = group.findIndex(task => task.id === id);
+  return { type: 'move', id, section, beforeId: group[index + 1]?.id ?? null, afterId: group[index - 1]?.id ?? null };
 }
 
 $('#add-form').addEventListener('submit', event => {
@@ -97,7 +121,7 @@ $('#add-form').addEventListener('submit', event => {
   if (drag || settling) return;
   const text = input.value.trim();
   if (!text) { input.focus(); return; }
-  change(addTask(tasks, text), `Added ${text} to Today.`);
+  change({ type: 'add', task: createTask(text) }, `Added ${text} to Today.`);
   input.value = '';
   input.focus();
 });
@@ -133,9 +157,10 @@ document.addEventListener('click', event => {
   if (!row || drag || settling) return;
   if (event.target.closest('.check-button')) {
     const task = tasks.find(task => task.id === row.dataset.taskId);
+    if (!task) return;
     closeMenu();
-    change(toggleTask(tasks, task.id), `${task.text} ${task.completed ? 'marked incomplete' : 'completed'}.`);
-    const replacement = document.querySelector(`[data-task-id="${task.id}"] .check-button`);
+    change({ type: 'complete', id: task.id, completed: !task.completed }, `${task.text} ${task.completed ? 'marked incomplete' : 'completed'}.`);
+    const replacement = document.querySelector(`[data-task-id="${CSS.escape(task.id)}"] .check-button`);
     replacement?.focus({ preventScroll: true });
   }
   if (event.target.closest('.menu-trigger')) {
@@ -159,12 +184,13 @@ menu.addEventListener('click', event => {
   const id = menuTask;
   const task = tasks.find(task => task.id === id);
   closeMenu();
+  if (!task) return;
   if (button.dataset.priority) {
     const priority = button.dataset.priority;
-    change(updatePriority(tasks, id, priority), `${task.text} moved to ${priority === 'now' ? 'Now' : priority === 'later' ? 'Later' : 'Today'}.`);
-    document.querySelector(`[data-task-id="${id}"] .menu-trigger`)?.focus({ preventScroll: true });
+    change({ type: 'priority', id, priority }, `${task.text} moved to ${priority === 'now' ? 'Now' : priority === 'later' ? 'Later' : 'Today'}.`);
+    document.querySelector(`[data-task-id="${CSS.escape(id)}"] .menu-trigger`)?.focus({ preventScroll: true });
   } else if (button.id === 'delete-task') {
-    change(deleteTask(tasks, id), `Deleted ${task.text}.`);
+    change({ type: 'delete', id }, `Deleted ${task.text}.`);
     input.focus({ preventScroll: true });
   }
 });
@@ -201,8 +227,8 @@ function keyboardMove(event) {
   if (event.key === 'ArrowDown') index++;
   if (event.key === 'Home') index = 0;
   if (event.key === 'End') index = group.length;
-  change(moveTask(tasks, id, destination, index), `Moved ${task.text} in ${destination === 'later' ? 'Later' : 'Today'}.`);
-  document.querySelector(`[data-task-id="${id}"] .drag-handle`)?.focus({ preventScroll: true });
+  change(moveAction(moveTask(tasks, id, destination, index), id, destination), `Moved ${task.text} in ${destination === 'later' ? 'Later' : 'Today'}.`);
+  document.querySelector(`[data-task-id="${CSS.escape(id)}"] .drag-handle`)?.focus({ preventScroll: true });
 }
 document.addEventListener('keydown', keyboardMove);
 
@@ -292,6 +318,7 @@ function finishDrag(cancel = false) {
     const pointerId = drag.pointerId;
     drag = null;
     if (document.body.hasPointerCapture(pointerId)) document.body.releasePointerCapture(pointerId);
+    applyDeferredTasks();
     return;
   }
   const finished = drag;
@@ -307,9 +334,9 @@ function finishDrag(cancel = false) {
   if (document.body.hasPointerCapture(finished.pointerId)) document.body.releasePointerCapture(finished.pointerId);
   settling = true;
   document.body.classList.remove('is-dragging');
-  if (!cancel) save();
+  if (!cancel) sync.dispatch(moveAction(tasks, finished.id, finished.section));
   render(before);
-  const target = document.querySelector(`.task[data-task-id="${finished.id}"]`);
+  const target = document.querySelector(`.task[data-task-id="${CSS.escape(finished.id)}"]`);
   const targetRect = target.getBoundingClientRect();
   target.classList.add('is-settling');
   const animation = finished.overlay.animate([
@@ -321,6 +348,7 @@ function finishDrag(cancel = false) {
     target.classList.remove('is-settling');
     $('.drag-handle', target)?.focus({ preventScroll: true });
     settling = false;
+    applyDeferredTasks();
   });
   announce(cancel ? 'Move cancelled.' : `Item moved to ${finished.section === 'later' ? 'Later' : 'Today'}.`);
 }
@@ -329,12 +357,10 @@ document.addEventListener('pointerup', event => { if (event.pointerId === drag?.
 document.addEventListener('pointercancel', () => finishDrag(true));
 document.addEventListener('lostpointercapture', event => { if (event.pointerId === drag?.pointerId) finishDrag(true); });
 window.addEventListener('blur', () => { if (drag) finishDrag(true); });
-window.addEventListener('storage', event => {
-  if (event.key !== STORAGE_KEY && event.key !== null) return;
-  if (drag) finishDrag(true);
-  closeMenu();
-  try { tasks = normalizeTasks(JSON.parse(event.newValue || '[]')); storageAvailable = true; render(); }
-  catch { /* Keep the current list if another tab writes invalid data. */ }
+const sync = new SharedListClient({
+  onChange: receiveTasks,
+  onStatus(status) { syncStatus = status; updateSaveStatus(); },
 });
 
 render();
+sync.start();

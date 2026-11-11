@@ -1,0 +1,75 @@
+import { normalizeTasks, updatePriority, deleteTask, moveTask } from './state.js';
+
+export const MAX_TASKS = 1000;
+const validId = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value);
+const priorities = ['now', 'today', 'later'];
+
+function requireId(value) {
+  if (!validId(value)) throw new TypeError('Invalid task ID.');
+  return value;
+}
+
+function newTask(value) {
+  if (!value || typeof value !== 'object' || typeof value.text !== 'string'
+    || !value.text.trim() || value.text.trim().length > 500) throw new TypeError('Task text must contain 1 to 500 characters.');
+  return { id: requireId(value.id), text: value.text.trim(), priority: 'today', completed: false };
+}
+
+export function validateOperation(action) {
+  if (!action || typeof action !== 'object' || Array.isArray(action)) throw new TypeError('Invalid list action.');
+  switch (action.type) {
+    case 'add':
+      return { type: 'add', task: newTask(action.task) };
+    case 'priority':
+      if (!priorities.includes(action.priority)) throw new TypeError('Invalid priority.');
+      return { type: 'priority', id: requireId(action.id), priority: action.priority };
+    case 'complete':
+      if (typeof action.completed !== 'boolean') throw new TypeError('Invalid completion value.');
+      return { type: 'complete', id: requireId(action.id), completed: action.completed };
+    case 'delete':
+      return { type: 'delete', id: requireId(action.id) };
+    case 'move':
+      if (!['main', 'later'].includes(action.section)) throw new TypeError('Invalid list section.');
+      return {
+        type: 'move', id: requireId(action.id), section: action.section,
+        beforeId: action.beforeId == null ? null : requireId(action.beforeId),
+        afterId: action.afterId == null ? null : requireId(action.afterId),
+      };
+    case 'import': {
+      if (!Array.isArray(action.tasks)) throw new TypeError('Invalid tasks to import.');
+      if (action.tasks.length > MAX_TASKS) throw new TypeError('Too many tasks to import.');
+      const tasks = normalizeTasks(action.tasks).filter(task => validId(task.id) && task.text.length <= 500);
+      return { type: 'import', tasks };
+    }
+    default:
+      throw new TypeError('Unknown list action.');
+  }
+}
+
+export function applyOperation(tasks, input) {
+  const action = validateOperation(input);
+  switch (action.type) {
+    case 'add': {
+      if (tasks.some(task => task.id === action.task.id)) return tasks;
+      if (tasks.length >= MAX_TASKS) throw new TypeError('The list has reached its task limit.');
+      const firstLater = tasks.findIndex(task => task.priority === 'later');
+      const index = firstLater < 0 ? tasks.length : firstLater;
+      return [...tasks.slice(0, index), action.task, ...tasks.slice(index)];
+    }
+    case 'priority':
+      return updatePriority(tasks, action.id, action.priority);
+    case 'complete':
+      return tasks.map(task => task.id === action.id ? { ...task, completed: action.completed } : task);
+    case 'delete':
+      return deleteTask(tasks, action.id);
+    case 'move': {
+      const destination = tasks.filter(task => task.id !== action.id && (task.priority === 'later') === (action.section === 'later'));
+      const before = destination.findIndex(task => task.id === action.beforeId);
+      const after = destination.findIndex(task => task.id === action.afterId);
+      const index = before >= 0 ? before : after >= 0 ? after + 1 : destination.length;
+      return moveTask(tasks, action.id, action.section, index);
+    }
+    case 'import':
+      return tasks.length === 0 ? action.tasks : tasks;
+  }
+}

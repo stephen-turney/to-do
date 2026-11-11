@@ -6,10 +6,12 @@
   "scripts": {
     "dev": "node scripts/serve.mjs",
     "start": "node scripts/serve.mjs",
-    "test": "node --test app/tests/state.test.mjs",
+    "test": "node --test app/tests/*.test.mjs",
+    "deploy": "wrangler deploy",
     "test:browser": "playwright test"
   },
   "devDependencies": {
-    "@playwright/test": "^1.65.0"
+    "@playwright/test": "^1.65.0",
+    "wrangler": "4.160.1"
   }
 }
