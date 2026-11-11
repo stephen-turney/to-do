@@ -46,6 +46,31 @@ test('concurrent additions retain both tasks and advance the revision for each',
   expect(current.tasks.map(item => item.id).sort()).toEqual([first.id, second.id].sort());
 });
 
+test('task title edits preserve other fields and reject invalid or stale updates', async ({ request }) => {
+  const item = task('Original task title');
+  await mutate(request, { type: 'add', task: item });
+  await mutate(request, { type: 'add', task: task('Keep the neighboring task') });
+  await mutate(request, { type: 'note', id: item.id, note: 'Keep the task details.' });
+  await mutate(request, { type: 'complete', id: item.id, completed: true });
+  const before = await mutate(request, { type: 'priority', id: item.id, priority: 'later' });
+
+  const action = { type: 'text', id: item.id, text: '  Revised task title  ' };
+  const edited = await mutate(request, action);
+  expect(edited.revision).toBe(before.revision + 1);
+  expect(edited.tasks).toEqual(before.tasks.map(current => current.id === item.id ? { ...current, text: 'Revised task title' } : current));
+  expect(await mutate(request, action)).toEqual(edited);
+  for (const text of [null, 4, '', ' \n\t ', 'x'.repeat(501)]) {
+    const rejected = await request.post('/api/list', {
+      data: { operationId: randomUUID(), action: { type: 'text', id: item.id, text } },
+    });
+    expect(rejected.status()).toBe(400);
+  }
+  expect(await (await request.get('/api/list')).json()).toEqual(edited);
+
+  const deleted = await mutate(request, { type: 'delete', id: item.id });
+  expect(await mutate(request, action)).toEqual(deleted);
+});
+
 test('old retries remain deduplicated after more than 256 later operations', async ({ request }) => {
   const item = task('Do not restore this deleted task');
   const operationId = randomUUID();

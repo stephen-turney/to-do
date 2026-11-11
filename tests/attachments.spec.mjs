@@ -261,9 +261,11 @@ test('a task with attachments still reorders by dragging and retains its file', 
     { name: 'attached.txt', mimeType: 'text/plain', buffer: Buffer.from('Still attached after moving') },
   ]);
   await expect(page.getByRole('link', { name: 'attached.txt', exact: true })).toBeVisible();
-  const handle = await page.getByRole('button', { name: 'Drag Drag this file task', exact: true }).boundingBox();
+  // Uploading changes row heights; measure the destination after it finishes moving.
+  await page.waitForFunction(() => document.getAnimations().every(animation => animation.playState === 'finished'));
+  const title = await taskRow(page, 'Drag this file task').locator('.task-text').boundingBox();
   const target = await taskRow(page, 'Keep this task').boundingBox();
-  await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+  await page.mouse.move(title.x + title.width / 2, title.y + title.height / 2);
   await page.mouse.down();
   await page.mouse.move(target.x + target.width / 2, target.y + target.height - 3, { steps: 15 });
   await expect(page.locator('.drag-overlay')).toBeVisible();

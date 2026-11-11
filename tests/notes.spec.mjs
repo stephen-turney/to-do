@@ -34,7 +34,7 @@ async function writeNote(page, text, note) {
   await (await editor(page, text)).fill(note);
   await page.getByRole('button', { name: `Save note for ${text}`, exact: true }).click();
   await saved(page);
-  await expect(page.getByRole('textbox', { name: `Note for ${text}`, exact: true })).toBeHidden();
+  await expect(page.getByRole('button', { name: `Save note for ${text}`, exact: true })).toBeHidden();
 }
 
 async function otherDevice(browser) {
@@ -108,11 +108,17 @@ test('the plus opens an indented mobile note editor with multiline save, edit, c
   await input.press('Enter');
   await page.keyboard.insertText('Second line <b>plain text</b>');
   const note = 'First line\nSecond line <b>plain text</b>';
+  await input.press('Home');
+  await input.press('ArrowUp');
+  await input.press('ArrowRight');
+  await expect(input).toBeFocused();
   await expect(input).toHaveValue(note);
+  await expect(page.locator('#main-list .task-text')).toHaveText([text]);
+  await expect(page.locator('#later-list .task-text')).toHaveCount(0);
   await page.getByRole('button', { name: `Save note for ${text}`, exact: true }).click();
   await saved(page);
-  const displayed = taskRow(page, text).locator('.note-text');
-  await expect(displayed).toHaveText(note);
+  const displayed = taskRow(page, text).locator('.note-input');
+  await expect(displayed).toHaveValue(note);
   const noteBox = await displayed.boundingBox();
   const titleBox = await taskRow(page, text).locator('.task-text').boundingBox();
   expect(noteBox.x).toBeGreaterThan(titleBox.x);
@@ -120,15 +126,53 @@ test('the plus opens an indented mobile note editor with multiline save, edit, c
 
   await page.reload();
   await saved(page);
-  await expect(taskRow(page, text).locator('.note-text')).toHaveText(note);
+  await expect(taskRow(page, text).locator('.note-input')).toHaveValue(note);
   await (await editor(page, text)).fill('Discard this draft');
   await page.getByRole('button', { name: `Cancel note for ${text}`, exact: true }).click();
-  await expect(taskRow(page, text).locator('.note-text')).toHaveText(note);
+  await expect(taskRow(page, text).locator('.note-input')).toHaveValue(note);
   await writeNote(page, text, 'Updated saved note');
-  await expect(taskRow(page, text).locator('.note-text')).toHaveText('Updated saved note');
+  await expect(taskRow(page, text).locator('.note-input')).toHaveValue('Updated saved note');
   await writeNote(page, text, '');
-  await expect(taskRow(page, text).locator('.note-text')).toBeHidden();
+  await expect(taskRow(page, text).locator('.note-input')).toBeHidden();
   expect((await (await request.get('/api/list')).json()).tasks[0]).not.toHaveProperty('note');
+});
+
+test('expanding a saved note allows direct editing and keeps a draft through collapse', async ({ page }) => {
+  const text = 'Edit an expanded note';
+  await add(page, text);
+  await writeNote(page, text, 'The saved note');
+  const input = page.getByRole('textbox', { name: `Note for ${text}`, exact: true });
+  const save = page.getByRole('button', { name: `Save note for ${text}`, exact: true });
+  const cancel = page.getByRole('button', { name: `Cancel note for ${text}`, exact: true });
+  const remove = page.getByRole('button', { name: `Delete note for ${text}`, exact: true });
+  await expect(input).toHaveValue('The saved note');
+  await expect(input).toBeEditable();
+  await expect(save).toBeHidden();
+  await expect(cancel).toBeHidden();
+  await expect(remove).toBeVisible();
+  await expect(remove.locator('svg')).toHaveCount(1);
+
+  await page.getByRole('button', { name: `Hide note for ${text}`, exact: true }).click();
+  await expect(input).toBeHidden();
+  await expect(remove).toBeHidden();
+  await page.getByRole('button', { name: `Show note for ${text}`, exact: true }).click();
+  await expect(input).toBeEditable();
+  await expect(save).toBeHidden();
+  const updated = 'Edited directly after expansion\nwith a second line';
+  await input.fill(updated);
+  await expect(save).toBeVisible();
+  await expect(cancel).toBeVisible();
+  await page.getByRole('button', { name: `Hide note for ${text}`, exact: true }).click();
+  await page.getByRole('button', { name: `Show note for ${text}`, exact: true }).click();
+  await expect(input).toHaveValue(updated);
+  await save.click();
+  await saved(page);
+  await expect(input).toHaveValue(updated);
+  await expect(save).toBeHidden();
+  await expect(cancel).toBeHidden();
+  await page.reload();
+  await saved(page);
+  await expect(input).toHaveValue(updated);
 });
 
 test('saved notes sync between devices while collapse preferences survive updates and reloads', async ({ page, browser, request }) => {
@@ -137,40 +181,49 @@ test('saved notes sync between devices while collapse preferences survive update
   await writeNote(page, text, 'Original shared note');
   const other = await otherDevice(browser);
   try {
-    await expect(taskRow(other.page, text).locator('.note-text')).toHaveText('Original shared note');
+    await expect(taskRow(other.page, text).locator('.note-input')).toHaveValue('Original shared note');
     await page.getByRole('button', { name: `Hide note for ${text}`, exact: true }).click();
     await expect(page.getByRole('button', { name: `Show note for ${text}`, exact: true })).toHaveAttribute('aria-expanded', 'false');
-    await expect(taskRow(page, text).locator('.note-text')).toBeHidden();
+    await expect(taskRow(page, text).locator('.note-input')).toBeHidden();
     await writeNote(other.page, text, 'Updated from another device');
-    await expect(taskRow(other.page, text).locator('.note-text')).toBeVisible();
-    await expect(taskRow(page, text).locator('.note-text')).toBeHidden();
+    await expect(taskRow(other.page, text).locator('.note-input')).toBeVisible();
+    await expect(taskRow(page, text).locator('.note-input')).toBeHidden();
 
     const id = await taskRow(page, text).getAttribute('data-task-id');
     await mutate(request, { type: 'priority', id, priority: 'now' });
     await expect(taskRow(page, text)).toHaveClass(/is-now/);
-    await expect(taskRow(page, text).locator('.note-text')).toBeHidden();
+    await expect(taskRow(page, text).locator('.note-input')).toBeHidden();
     await page.reload();
     await saved(page);
     await expect(page.getByRole('button', { name: `Show note for ${text}`, exact: true })).toHaveAttribute('aria-expanded', 'false');
     await page.getByRole('button', { name: `Show note for ${text}`, exact: true }).click();
-    await expect(taskRow(page, text).locator('.note-text')).toHaveText('Updated from another device');
+    await expect(taskRow(page, text).locator('.note-input')).toHaveValue('Updated from another device');
   } finally {
     await other.context.close();
   }
 });
 
-test('incoming changes preserve an unsaved draft, its focus, and text selection', async ({ page, browser }) => {
+test('incoming changes refresh pristine editors and preserve directly edited drafts, focus, and selection', async ({ page, browser }) => {
   const text = 'Protect this draft';
   await add(page, text);
   await writeNote(page, text, 'The original saved note');
   const other = await otherDevice(browser);
   try {
     await page.bringToFront();
-    const input = await editor(page, text);
+    const input = page.getByRole('textbox', { name: `Note for ${text}`, exact: true });
+    const save = page.getByRole('button', { name: `Save note for ${text}`, exact: true });
+    await expect(input).toHaveValue('The original saved note');
+    await expect(save).toBeHidden();
+    await input.focus();
+    const id = await taskRow(page, text).getAttribute('data-task-id');
+    await mutate(other.context.request, { type: 'note', id, note: 'A fresh note for the pristine editor' });
+    await expect(input).toHaveValue('A fresh note for the pristine editor');
+    await expect(input).toBeFocused();
+    await expect(save).toBeHidden();
     const draft = 'An unfinished multiline draft\nthat should stay here';
     await input.fill(draft);
+    await expect(save).toBeVisible();
     await input.evaluate(element => element.setSelectionRange(4, 13));
-    const id = await taskRow(page, text).getAttribute('data-task-id');
     await mutate(other.context.request, { type: 'priority', id, priority: 'now' });
     await expect(taskRow(page, text)).toHaveClass(/is-now/);
     await expect(input).toHaveValue(draft);
@@ -184,7 +237,60 @@ test('incoming changes preserve an unsaved draft, its focus, and text selection'
     await expect(input).toBeFocused();
     expect(await input.evaluate(element => [element.selectionStart, element.selectionEnd])).toEqual([4, 13]);
     await page.getByRole('button', { name: `Cancel note for ${text}`, exact: true }).click();
-    await expect(taskRow(page, text).locator('.note-text')).toHaveText('Newer note from another device');
+    await expect(taskRow(page, text).locator('.note-input')).toHaveValue('Newer note from another device');
+  } finally {
+    await other.context.close();
+  }
+});
+
+test('the trash icon deletes a note and its draft while preserving the task and files across devices', async ({ page, browser, request }) => {
+  const text = 'Keep the task and attachment';
+  await add(page, text);
+  await writeNote(page, text, 'Delete only this note');
+  const id = await taskRow(page, text).getAttribute('data-task-id');
+  await mutate(request, { type: 'priority', id, priority: 'now' });
+  await mutate(request, { type: 'complete', id, completed: true });
+  const attachmentId = randomUUID();
+  const path = `/api/tasks/${id}/attachments/${attachmentId}`;
+  const bytes = Buffer.from('Keep these attachment bytes');
+  const upload = await request.put(path, {
+    headers: { 'X-File-Name': 'reference.txt', 'Content-Type': 'text/plain' }, data: bytes,
+  });
+  expect(upload.status()).toBe(200);
+  const before = (await upload.json()).tasks.find(item => item.id === id);
+  const { note, ...retainedTask } = before;
+  expect(note).toBe('Delete only this note');
+  await expect(taskRow(page, text)).toHaveClass(/is-now/);
+  await expect(page.getByRole('checkbox', { name: `Mark ${text} incomplete`, exact: true })).toBeChecked();
+  await expect(taskRow(page, text).getByRole('link', { name: 'reference.txt', exact: true })).toBeVisible();
+  const other = await otherDevice(browser);
+  try {
+    await expect(taskRow(other.page, text).locator('.note-input')).toHaveValue(note);
+    await taskRow(page, text).locator('.note-input').fill('An unsaved draft that must disappear too');
+    await page.getByRole('button', { name: `Delete note for ${text}`, exact: true }).click();
+    await saved(page);
+    await expect(page.getByRole('button', { name: `Add note to ${text}`, exact: true })).toBeFocused();
+    await expect(taskRow(page, text)).toBeVisible();
+    await expect(taskRow(page, text).locator('.task-note')).toHaveCount(0);
+    await expect(taskRow(other.page, text).locator('.task-note')).toHaveCount(0);
+    const current = (await (await request.get('/api/list')).json()).tasks.find(item => item.id === id);
+    expect(current).toEqual(retainedTask);
+    await expect(taskRow(page, text).getByRole('link', { name: 'reference.txt', exact: true })).toBeVisible();
+    const download = await request.get(path);
+    expect(download.status()).toBe(200);
+    expect(await download.body()).toEqual(bytes);
+
+    // A later shared-state render must not bring the discarded draft back.
+    await mutate(request, { type: 'priority', id, priority: 'later' });
+    await expect(page.locator('#later-list .task-text')).toHaveText([text]);
+    await expect(taskRow(page, text).locator('.task-note')).toHaveCount(0);
+    await page.reload();
+    await saved(page);
+    await expect(taskRow(page, text).locator('.task-note')).toHaveCount(0);
+    await expect(taskRow(page, text).getByRole('link', { name: 'reference.txt', exact: true })).toBeVisible();
+    await other.page.reload();
+    await saved(other.page);
+    await expect(taskRow(other.page, text).locator('.task-note')).toHaveCount(0);
   } finally {
     await other.context.close();
   }
@@ -195,22 +301,22 @@ test('dragging a task retains its saved note and reordering persists after reloa
   await add(page, text);
   await add(page, 'Keep this task');
   await writeNote(page, text, 'This note moves with its task.');
-  // Closing the editor animates the following row into its shorter layout.
+  // Hiding the saved note's actions animates the following row into its shorter layout.
   // Measure the drop target once that movement has finished.
   await page.waitForFunction(() => document.getAnimations().every(animation => animation.playState === 'finished'));
-  const handle = await page.getByRole('button', { name: `Drag ${text}`, exact: true }).boundingBox();
+  const title = await taskRow(page, text).locator('.task-text').boundingBox();
   const destination = await taskRow(page, 'Keep this task').boundingBox();
-  await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+  await page.mouse.move(title.x + title.width / 2, title.y + title.height / 2);
   await page.mouse.down();
   await page.mouse.move(destination.x + destination.width / 2, destination.y + destination.height - 3, { steps: 15 });
   await expect(page.locator('.drag-overlay')).toBeVisible();
   await page.mouse.up();
   await expect(page.locator('.drag-overlay')).toHaveCount(0);
   await expect(page.locator('#main-list .task-text')).toHaveText(['Keep this task', text]);
-  await expect(taskRow(page, text).locator('.note-text')).toHaveText('This note moves with its task.');
+  await expect(taskRow(page, text).locator('.note-input')).toHaveValue('This note moves with its task.');
   await saved(page);
   await page.reload();
   await saved(page);
   await expect(page.locator('#main-list .task-text')).toHaveText(['Keep this task', text]);
-  await expect(taskRow(page, text).locator('.note-text')).toHaveText('This note moves with its task.');
+  await expect(taskRow(page, text).locator('.note-input')).toHaveValue('This note moves with its task.');
 });

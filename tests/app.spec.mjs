@@ -43,10 +43,10 @@ async function setPriority(page, text, priority) {
   await saved(page);
 }
 
-async function beginDrag(page, text) {
-  const box = await page.getByRole('button', { name: `Drag ${text}`, exact: true }).boundingBox();
+async function beginDrag(page, text, { padding = false } = {}) {
+  const box = await (padding ? task(page, text) : task(page, text).locator('.task-text')).boundingBox();
   expect(box).not.toBeNull();
-  const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  const point = { x: box.x + (padding ? 6 : box.width / 2), y: box.y + box.height / 2 };
   await page.mouse.move(point.x, point.y);
   await page.mouse.down();
   await page.mouse.move(point.x + 10, point.y + 12, { steps: 4 });
@@ -148,6 +148,21 @@ test('dragging keeps the task visible and reorders the main list on release', as
   await add(page, 'First task');
   await add(page, 'Second task');
   await add(page, 'Third task');
+  await expect(page.locator('.drag-handle')).toHaveCount(0);
+  const first = task(page, 'First task');
+  await expect(first).toHaveAttribute('tabindex', '0');
+  await expect(first).toHaveAttribute('aria-label', 'First task');
+  await expect(first).toHaveAttribute('aria-describedby', 'drag-help');
+  const text = await first.locator('.task-text').boundingBox();
+  await page.mouse.move(text.x + 12, text.y + text.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(text.x + 14, text.y + text.height / 2 + 2);
+  await expect(page.locator('.drag-overlay')).toHaveCount(0);
+  await page.mouse.up();
+  await expect(main(page).locator('.task-text')).toHaveText(['First task', 'Second task', 'Third task']);
+  await expect(first.locator('.check-button')).toHaveAttribute('aria-checked', 'false');
+  await saved(page);
+
   const target = await task(page, 'Third task').boundingBox();
   await beginDrag(page, 'First task');
   await page.mouse.move(target.x + target.width / 2, target.y + target.height - 4, { steps: 14 });
@@ -157,6 +172,7 @@ test('dragging keeps the task visible and reorders the main list on release', as
     return { b: transform.b, c: transform.c };
   });
   expect(rotation).toEqual({ b: 0, c: 0 });
+  expect(await page.evaluate(() => window.getSelection().toString())).toBe('');
   await page.mouse.up();
   await expect(page.locator('.drag-overlay')).toHaveCount(0);
   await expect(main(page).locator('.task-text')).toHaveText(['Second task', 'Third task', 'First task']);
@@ -167,7 +183,7 @@ test('dragging keeps the task visible and reorders the main list on release', as
 
 test('dragging between sections updates the task priority', async ({ page }) => {
   await add(page, 'Move me between lists');
-  await beginDrag(page, 'Move me between lists');
+  await beginDrag(page, 'Move me between lists', { padding: true });
   const destination = await later(page).boundingBox();
   await page.mouse.move(destination.x + destination.width / 2, destination.y + destination.height / 2, { steps: 16 });
   await page.mouse.up();
@@ -220,7 +236,7 @@ test('separate devices see additions, priorities, completion, movement, and dele
     await expect(page.getByRole('checkbox', { name: 'Mark Buy coffee beans incomplete', exact: true }))
       .toHaveAttribute('aria-checked', 'true');
 
-    await page.getByRole('button', { name: 'Drag Buy coffee beans', exact: true }).press('ArrowRight');
+    await task(page, 'Buy coffee beans').press('ArrowRight');
     await saved(page);
     await expect(later(other.page).locator('.task-text')).toHaveText(['Buy coffee beans']);
 
@@ -306,27 +322,46 @@ test('unsent changes survive a reload and sync after the connection recovers', a
   }
 });
 
-test('keyboard drag controls reorder Today tasks while keeping Now above them', async ({ page }) => {
+test('keyboard drag controls reorder Today tasks while keeping Now above them', async ({ page, request }) => {
   await add(page, 'First ordinary task');
   await add(page, 'Urgent task');
   await add(page, 'Second ordinary task');
   await setPriority(page, 'Urgent task', 'Now!');
   await expect(main(page).locator('.task-text')).toHaveText(['Urgent task', 'First ordinary task', 'Second ordinary task']);
 
-  const ordinaryHandle = page.getByRole('button', { name: 'Drag First ordinary task', exact: true });
-  await ordinaryHandle.focus();
-  await ordinaryHandle.press('ArrowDown');
+  const ordinaryRow = task(page, 'First ordinary task');
+  await ordinaryRow.focus();
+  await ordinaryRow.press('ArrowDown');
+  await expect(main(page).locator('.task-text')).toHaveText(['Urgent task', 'Second ordinary task', 'First ordinary task']);
+  await saved(page);
+  await expect(ordinaryRow).toBeFocused();
+
+  const nowRow = task(page, 'Urgent task');
+  await nowRow.focus();
+  await nowRow.press('ArrowDown');
+  await nowRow.press('End');
   await expect(main(page).locator('.task-text')).toHaveText(['Urgent task', 'Second ordinary task', 'First ordinary task']);
 
-  const nowHandle = page.getByRole('button', { name: 'Drag Urgent task', exact: true });
-  await nowHandle.focus();
-  await nowHandle.press('ArrowDown');
-  await nowHandle.press('End');
-  await expect(main(page).locator('.task-text')).toHaveText(['Urgent task', 'Second ordinary task', 'First ordinary task']);
-
-  await ordinaryHandle.focus();
-  await ordinaryHandle.press('Home');
+  await ordinaryRow.focus();
+  await ordinaryRow.press('Home');
   await expect(main(page).locator('.task-text')).toHaveText(['Urgent task', 'First ordinary task', 'Second ordinary task']);
+  await saved(page);
+  await expect(ordinaryRow).toBeFocused();
+
+  const urgentId = await nowRow.getAttribute('data-task-id');
+  await mutation(request, { type: 'complete', id: urgentId, completed: true });
+  await expect(nowRow.locator('.check-button')).toHaveAttribute('aria-checked', 'true');
+  await expect(ordinaryRow).toBeFocused();
+
+  const checkbox = ordinaryRow.locator('.check-button');
+  await checkbox.focus();
+  await checkbox.press('ArrowDown');
+  await checkbox.press('End');
+  await checkbox.press('ArrowRight');
+  await expect(checkbox).toBeFocused();
+  await expect(checkbox).toHaveAttribute('aria-checked', 'false');
+  await expect(main(page).locator('.task-text')).toHaveText(['Urgent task', 'First ordinary task', 'Second ordinary task']);
+  await expect(later(page).locator('.task-text')).toHaveCount(0);
 });
 
 test('long tasks and the priority menu fit a narrow mobile viewport', async ({ page }) => {

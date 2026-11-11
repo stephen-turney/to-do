@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyOperation, validateOperation, MAX_TASKS } from '../dist/operations.js';
+import { applyOperation, validateOperation, MAX_TASKS, MAX_TASK_TEXT_LENGTH } from '../dist/operations.js';
 
 const task = (id, priority = 'today', completed = false) => ({ id, text: id, priority, completed });
 const ids = tasks => tasks.map(item => item.id);
@@ -30,10 +30,36 @@ test('retrying an add or explicit completion is idempotent', () => {
   assert.deepEqual(applyOperation(completed, { type: 'complete', id: 'a', completed: true }), completed);
 });
 
+test('text edits normalize input and preserve task details, identity, and order', () => {
+  const attachments = Object.freeze([Object.freeze({ id: 'file-1', name: 'brief.txt', size: 12, type: 'text/plain', uploadedAt: '2026-11-11T12:00:00.000Z' })]);
+  const original = Object.freeze({ ...task('today-1', 'now', true), note: 'Keep this note.', attachments });
+  const tasks = Object.freeze([Object.freeze(task('first', 'now')), original, Object.freeze(task('last', 'later'))]);
+  const action = { type: 'text', id: original.id, text: '  Revised task title  ', ignored: true };
+  assert.deepEqual(validateOperation(action), { type: 'text', id: original.id, text: 'Revised task title' });
+  const edited = applyOperation(tasks, action);
+  assert.deepEqual(edited[1], { ...original, text: 'Revised task title' });
+  assert.deepEqual(ids(edited), ids(tasks));
+  assert.equal(edited[0], tasks[0]);
+  assert.equal(edited[2], tasks[2]);
+  assert.equal(edited[1].attachments, attachments);
+  assert.equal(original.text, 'today-1');
+  assert.equal(applyOperation(edited, action), edited);
+});
+
+test('text edits accept the task limit and reject invalid or blank titles', () => {
+  const longest = 'x'.repeat(MAX_TASK_TEXT_LENGTH);
+  assert.equal(validateOperation({ type: 'text', id: 'task-1', text: ` ${longest} ` }).text, longest);
+  for (const text of [undefined, null, 4, {}, [], '', ' \n\t ', `${longest}x`]) {
+    assert.throws(() => validateOperation({ type: 'text', id: 'task-1', text }), TypeError);
+  }
+  assert.throws(() => validateOperation({ type: 'text', id: 'bad id', text: 'Valid title' }), TypeError);
+});
+
 test('stale actions never restore a task deleted by another device', () => {
   const deleted = applyOperation(fixture(), { type: 'delete', id: 'today-1' });
   for (const action of [
     { type: 'complete', id: 'today-1', completed: true },
+    { type: 'text', id: 'today-1', text: 'A late title edit' },
     { type: 'priority', id: 'today-1', priority: 'now' },
     { type: 'move', id: 'today-1', section: 'later' },
     { type: 'delete', id: 'today-1' },

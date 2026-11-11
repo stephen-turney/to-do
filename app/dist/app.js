@@ -2,6 +2,7 @@ import { createTask, moveTask } from './state.js';
 import { SharedListClient } from './sync.js';
 import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS_PER_TASK } from './attachments.js';
 import { MAX_NOTE_LENGTH, normalizeNote } from './notes.js';
+import { MAX_TASK_TEXT_LENGTH } from './operations.js';
 
 const $ = (selector, parent = document) => parent.querySelector(selector);
 const lists = { main: $('#main-list'), later: $('#later-list') };
@@ -10,6 +11,7 @@ const menu = $('#priority-menu');
 const attachmentInput = $('#attachment-input');
 const attachmentStates = new Map();
 const noteDrafts = new Map();
+const taskTextDrafts = new Map();
 const NOTE_COLLAPSE_KEY = 'to-do.notes-collapsed.v1';
 let collapsedNotes;
 try {
@@ -25,14 +27,15 @@ let menuAnchor = null;
 let drag = null;
 let settling = false;
 let deferredTasks = null;
+let lastTextTap = null;
 
 const icon = (content, className = '') => `<svg class="${className}" viewBox="0 0 20 20" aria-hidden="true">${content}</svg>`;
 const checkIcon = icon('<path d="m5 10 3.2 3.2L15 6.5"/>');
-const gripIcon = '<svg viewBox="0 0 10 18" aria-hidden="true"><circle cx="3" cy="4" r="1.1"/><circle cx="7" cy="4" r="1.1"/><circle cx="3" cy="9" r="1.1"/><circle cx="7" cy="9" r="1.1"/><circle cx="3" cy="14" r="1.1"/><circle cx="7" cy="14" r="1.1"/></svg>';
 const dotsIcon = icon('<circle cx="4" cy="10" r="1.2"/><circle cx="10" cy="10" r="1.2"/><circle cx="16" cy="10" r="1.2"/>');
 const paperclipIcon = icon('<path d="m7 11 6-6a2.2 2.2 0 0 1 3.1 3.1l-8 8a3.8 3.8 0 0 1-5.4-5.4l8-8"/><path d="m5 12 7-7"/>');
 const removeIcon = icon('<path d="m6 6 8 8M14 6l-8 8"/>');
 const chevronIcon = icon('<path d="m7 5 5 5-5 5"/>');
+const trashIcon = icon('<path d="M3 5h14M8 2h4l1 3M5 5l1 12h8l1-12M8 8v6M12 8v6"/>');
 
 function announce(text) { $('#announcement').textContent = text; }
 
@@ -40,9 +43,22 @@ function rowFor(task) {
   const row = document.createElement('li');
   row.className = `task${task.priority === 'now' ? ' is-now' : ''}${task.completed ? ' is-complete' : ''}`;
   row.dataset.taskId = task.id;
-  row.innerHTML = `<button type="button" class="drag-handle" aria-describedby="drag-help">${gripIcon}</button><button type="button" class="check-button" role="checkbox">${checkIcon}</button><div class="task-content"><div class="task-header"><span class="task-text"></span>${task.priority === 'now' ? '<span class="priority-badge">NOW!</span>' : ''}<button type="button" class="note-button"><span aria-hidden="true">+</span></button><button type="button" class="attach-button">${paperclipIcon}</button><button type="button" class="menu-trigger" aria-haspopup="menu" aria-expanded="false">${dotsIcon}</button></div><ul class="attachment-list" aria-label="Attachments" hidden></ul><p class="attachment-status" role="status" hidden></p></div>`;
-  $('.task-text', row).textContent = task.text;
-  $('.drag-handle', row).setAttribute('aria-label', `Drag ${task.text}`);
+  row.tabIndex = 0;
+  row.setAttribute('aria-label', task.text);
+  row.setAttribute('aria-describedby', 'drag-help');
+  row.innerHTML = `<button type="button" class="check-button" role="checkbox">${checkIcon}</button><div class="task-content"><div class="task-header"><span class="task-text"></span>${task.priority === 'now' ? '<span class="priority-badge">NOW!</span>' : ''}<button type="button" class="note-button"><span aria-hidden="true">+</span></button><button type="button" class="attach-button">${paperclipIcon}</button><button type="button" class="menu-trigger" aria-haspopup="menu" aria-expanded="false">${dotsIcon}</button></div><ul class="attachment-list" aria-label="Attachments" hidden></ul><p class="attachment-status" role="status" hidden></p></div>`;
+  const text = $('.task-text', row);
+  text.textContent = task.text;
+  text.title = 'Double-click or double-tap to edit';
+  const textDraft = taskTextDrafts.get(task.id);
+  if (textDraft) {
+    const form = document.createElement('form');
+    form.className = 'task-text-form';
+    form.innerHTML = `<input class="task-text-input" aria-label="Task text" required maxlength="${MAX_TASK_TEXT_LENGTH}" enterkeyhint="done"><button type="submit" class="task-text-save" aria-label="Save task text" title="Save changes">${checkIcon}</button><button type="button" class="task-text-cancel" aria-label="Cancel task text" title="Cancel">${removeIcon}</button>`;
+    $('.task-text-input', form).value = textDraft.text;
+    text.replaceWith(form);
+    row.classList.add('is-editing-text');
+  }
   const checkbox = $('.check-button', row);
   checkbox.setAttribute('aria-label', task.completed ? `Mark ${task.text} incomplete` : `Complete ${task.text}`);
   checkbox.setAttribute('aria-checked', String(task.completed));
@@ -102,48 +118,56 @@ function noteFor(task) {
   const expanded = !collapsedNotes.has(task.id);
   const note = document.createElement('div');
   note.className = 'task-note';
+  const header = document.createElement('div');
+  header.className = 'note-header';
   const toggle = document.createElement('button');
   toggle.type = 'button';
   toggle.className = 'note-toggle';
   toggle.innerHTML = `${chevronIcon}<span>Note</span>`;
   toggle.setAttribute('aria-label', `${expanded ? 'Hide' : 'Show'} note for ${task.text}`);
   toggle.setAttribute('aria-expanded', String(expanded));
+  header.append(toggle);
+  if (task.note) {
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'note-delete';
+    remove.setAttribute('aria-label', `Delete note for ${task.text}`);
+    remove.title = 'Delete note';
+    remove.innerHTML = trashIcon;
+    remove.hidden = !expanded;
+    header.append(remove);
+  }
   const body = document.createElement('div');
   body.className = 'note-body';
   body.id = `note-body-${task.id}`;
   body.hidden = !expanded;
   toggle.setAttribute('aria-controls', body.id);
-  if (draft) {
-    const form = document.createElement('form');
-    form.className = 'note-form';
-    const textarea = document.createElement('textarea');
-    textarea.className = 'note-input';
-    textarea.rows = 4;
-    textarea.maxLength = MAX_NOTE_LENGTH;
-    textarea.setAttribute('aria-label', `Note for ${task.text}`);
-    textarea.value = draft.text;
-    const actions = document.createElement('div');
-    actions.className = 'note-actions';
-    const save = document.createElement('button');
-    save.type = 'submit';
-    save.className = 'note-save';
-    save.textContent = 'Save note';
-    save.setAttribute('aria-label', `Save note for ${task.text}`);
-    const cancel = document.createElement('button');
-    cancel.type = 'button';
-    cancel.className = 'note-cancel';
-    cancel.textContent = 'Cancel';
-    cancel.setAttribute('aria-label', `Cancel note for ${task.text}`);
-    actions.append(save, cancel);
-    form.append(textarea, actions);
-    body.append(form);
-  } else {
-    const text = document.createElement('p');
-    text.className = 'note-text';
-    text.textContent = task.note;
-    body.append(text);
-  }
-  note.append(toggle, body);
+  const form = document.createElement('form');
+  form.className = 'note-form';
+  form.dataset.draft = String(Boolean(draft));
+  const textarea = document.createElement('textarea');
+  textarea.className = 'note-input';
+  textarea.rows = 4;
+  textarea.maxLength = MAX_NOTE_LENGTH;
+  textarea.setAttribute('aria-label', `Note for ${task.text}`);
+  textarea.value = draft?.text ?? task.note ?? '';
+  const actions = document.createElement('div');
+  actions.className = 'note-actions';
+  actions.hidden = !draft;
+  const save = document.createElement('button');
+  save.type = 'submit';
+  save.className = 'note-save';
+  save.textContent = 'Save note';
+  save.setAttribute('aria-label', `Save note for ${task.text}`);
+  const cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.className = 'note-cancel';
+  cancel.textContent = 'Cancel';
+  cancel.setAttribute('aria-label', `Cancel note for ${task.text}`);
+  actions.append(save, cancel);
+  form.append(textarea, actions);
+  body.append(form);
+  note.append(header, body);
   return note;
 }
 
@@ -173,17 +197,75 @@ function saveNote(id) {
   setNoteExpanded(id, true);
   change({ type: 'note', id, note }, note ? `Saved note for ${task.text}.` : `Removed note for ${task.text}.`);
   // An unchanged note does not trigger a shared-state render.
-  if (document.querySelector(`[data-task-id="${CSS.escape(id)}"] .note-input`)) render(before);
+  if (document.querySelector(`[data-task-id="${CSS.escape(id)}"] .note-form[data-draft="true"]`)) render(before);
   document.querySelector(`[data-task-id="${CSS.escape(id)}"] .note-button`)?.focus({ preventScroll: true });
 }
 
+function deleteNote(id) {
+  const task = tasks.find(task => task.id === id);
+  if (!task) return;
+  const before = positions();
+  noteDrafts.delete(id);
+  setNoteExpanded(id, true);
+  change({ type: 'note', id, note: '' }, `Deleted note for ${task.text}.`);
+  if (document.querySelector(`[data-task-id="${CSS.escape(id)}"] .task-note`)) render(before);
+  document.querySelector(`[data-task-id="${CSS.escape(id)}"] .note-button`)?.focus({ preventScroll: true });
+}
+
+function openTaskText(id) {
+  const task = tasks.find(task => task.id === id);
+  if (!task || drag || settling) return;
+  closeMenu();
+  if (!taskTextDrafts.has(id)) taskTextDrafts.set(id, { text: task.text });
+  render(positions());
+  const editor = document.querySelector(`[data-task-id="${CSS.escape(id)}"] .task-text-input`);
+  editor?.focus({ preventScroll: true });
+  editor?.select();
+}
+
+function cancelTaskText(id) {
+  taskTextDrafts.delete(id);
+  render(positions());
+  document.querySelector(`[data-task-id="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
+}
+
+function saveTaskText(id) {
+  const task = tasks.find(task => task.id === id);
+  const draft = taskTextDrafts.get(id);
+  if (!task || !draft) return;
+  const editor = document.querySelector(`[data-task-id="${CSS.escape(id)}"] .task-text-input`);
+  if (!draft.text.trim()) {
+    editor?.setCustomValidity('Enter task text.');
+    editor?.reportValidity();
+    return;
+  }
+  const before = positions();
+  taskTextDrafts.delete(id);
+  change({ type: 'text', id, text: draft.text.trim() }, `Updated ${task.text}.`);
+  if (document.querySelector(`[data-task-id="${CSS.escape(id)}"] .task-text-input`)) render(before);
+  document.querySelector(`[data-task-id="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
+}
+
 document.addEventListener('input', event => {
+  if (event.target.matches('.task-text-input')) {
+    const id = event.target.closest('.task').dataset.taskId;
+    taskTextDrafts.set(id, { text: event.target.value });
+    event.target.setCustomValidity('');
+    return;
+  }
   if (!event.target.matches('.note-input')) return;
   const id = event.target.closest('.task').dataset.taskId;
-  if (noteDrafts.has(id)) noteDrafts.set(id, { text: event.target.value });
+  noteDrafts.set(id, { text: event.target.value });
+  event.target.closest('.note-form').dataset.draft = 'true';
+  $('.note-actions', event.target.closest('.note-form')).hidden = false;
 });
 
 document.addEventListener('submit', event => {
+  if (event.target.matches('.task-text-form')) {
+    event.preventDefault();
+    if (!drag && !settling) saveTaskText(event.target.closest('.task').dataset.taskId);
+    return;
+  }
   if (!event.target.matches('.note-form')) return;
   event.preventDefault();
   if (drag || settling) return;
@@ -322,8 +404,9 @@ function animateRows(before) {
 }
 
 function render(before = new Map()) {
-  const focusedNote = document.activeElement?.matches('.note-input') ? {
+  const focusedEditor = document.activeElement?.matches('.note-input, .task-text-input') ? {
     id: document.activeElement.closest('.task').dataset.taskId,
+    className: document.activeElement.classList[0],
     start: document.activeElement.selectionStart,
     end: document.activeElement.selectionEnd,
     direction: document.activeElement.selectionDirection,
@@ -346,12 +429,12 @@ function render(before = new Map()) {
   $('#completion-summary').textContent = `${completed} of ${tasks.length} complete`;
   updateSaveStatus();
   animateRows(before);
-  if (focusedNote) {
-    const textarea = document.querySelector(`[data-task-id="${CSS.escape(focusedNote.id)}"] .note-input`);
-    if (textarea && !textarea.closest('.note-body').hidden) {
-      textarea.focus({ preventScroll: true });
-      textarea.setSelectionRange(focusedNote.start, focusedNote.end, focusedNote.direction);
-      textarea.scrollTop = focusedNote.scroll;
+  if (focusedEditor) {
+    const editor = document.querySelector(`[data-task-id="${CSS.escape(focusedEditor.id)}"] .${focusedEditor.className}`);
+    if (editor && !editor.closest('[hidden]')) {
+      editor.focus({ preventScroll: true });
+      editor.setSelectionRange(focusedEditor.start, focusedEditor.end, focusedEditor.direction);
+      editor.scrollTop = focusedEditor.scroll;
     }
   }
 }
@@ -376,13 +459,14 @@ function receiveTasks(next) {
   if (drag || settling) { deferredTasks = next; return; }
   if (JSON.stringify(next) === JSON.stringify(tasks)) return;
   const before = positions();
-  const focusedButton = document.activeElement?.closest('.task button');
-  const focusedId = focusedButton?.closest('.task').dataset.taskId;
-  const focusedClass = focusedButton?.classList[0];
+  const focusedControl = document.activeElement?.matches('.task, .task button') ? document.activeElement : null;
+  const focusedId = focusedControl?.closest('.task').dataset.taskId;
+  const focusedClass = focusedControl?.matches('button') ? focusedControl.classList[0] : null;
   closeMenu();
   tasks = next;
   for (const [id, state] of attachmentStates) if (!state.busy && !tasks.some(task => task.id === id)) attachmentStates.delete(id);
   for (const id of noteDrafts.keys()) if (!tasks.some(task => task.id === id)) noteDrafts.delete(id);
+  for (const id of taskTextDrafts.keys()) if (!tasks.some(task => task.id === id)) taskTextDrafts.delete(id);
   let collapseChanged = false;
   for (const id of collapsedNotes) if (!tasks.some(task => task.id === id)) { collapsedNotes.delete(id); collapseChanged = true; }
   if (collapseChanged) {
@@ -390,7 +474,7 @@ function receiveTasks(next) {
     catch { /* The current view still reflects the deletion. */ }
   }
   render(before);
-  if (focusedId && focusedClass) document.querySelector(`[data-task-id="${CSS.escape(focusedId)}"] .${focusedClass}`)?.focus({ preventScroll: true });
+  if (focusedId) document.querySelector(`.task[data-task-id="${CSS.escape(focusedId)}"]${focusedClass ? ` .${focusedClass}` : ''}`)?.focus({ preventScroll: true });
 }
 
 function applyDeferredTasks() {
@@ -451,6 +535,7 @@ function openMenu(id, anchor, x, y) {
 document.addEventListener('click', event => {
   const row = event.target.closest('.task:not(.drag-overlay)');
   if (!row || drag || settling) return;
+  if (event.target.closest('.task-text-cancel')) { cancelTaskText(row.dataset.taskId); return; }
   if (event.target.closest('.note-button')) { openNote(row.dataset.taskId); return; }
   if (event.target.closest('.note-toggle')) {
     const id = row.dataset.taskId;
@@ -461,6 +546,7 @@ document.addEventListener('click', event => {
     return;
   }
   if (event.target.closest('.note-cancel')) { cancelNote(row.dataset.taskId); return; }
+  if (event.target.closest('.note-delete')) { deleteNote(row.dataset.taskId); return; }
   if (event.target.closest('.attach-button')) {
     if (attachmentStates.get(row.dataset.taskId)?.busy) return;
     closeMenu();
@@ -524,15 +610,27 @@ menu.addEventListener('keydown', event => {
 });
 
 document.addEventListener('pointerdown', event => { if (!menu.hidden && !menu.contains(event.target) && !event.target.closest('.menu-trigger')) closeMenu(); });
-document.addEventListener('keydown', event => { if (event.key === 'Escape') { closeMenu(true); if (drag) finishDrag(true); } });
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape') {
+    if (event.target.matches('.task-text-input')) {
+      event.preventDefault();
+      cancelTaskText(event.target.closest('.task').dataset.taskId);
+    }
+    closeMenu(true);
+    if (drag) finishDrag(true);
+  }
+  if (event.key === 'F2' && event.target.matches('.task')) {
+    event.preventDefault();
+    openTaskText(event.target.dataset.taskId);
+  }
+});
 window.addEventListener('resize', () => { closeMenu(); if (drag) finishDrag(true); });
 window.addEventListener('scroll', () => closeMenu(), { passive: true });
 
 function keyboardMove(event) {
-  const handle = event.target.closest('.drag-handle');
-  if (!handle || !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key) || drag || settling) return;
+  if (!event.target.matches('.task') || !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key) || drag || settling) return;
   event.preventDefault();
-  const id = handle.closest('.task').dataset.taskId;
+  const id = event.target.dataset.taskId;
   const task = tasks.find(task => task.id === id);
   const section = task.priority === 'later' ? 'later' : 'main';
   const group = tasks.filter(item => (item.priority === 'later') === (section === 'later'));
@@ -545,23 +643,24 @@ function keyboardMove(event) {
   if (event.key === 'Home') index = 0;
   if (event.key === 'End') index = group.length;
   change(moveAction(moveTask(tasks, id, destination, index), id, destination), `Moved ${task.text} in ${destination === 'later' ? 'Later' : 'Today'}.`);
-  document.querySelector(`[data-task-id="${CSS.escape(id)}"] .drag-handle`)?.focus({ preventScroll: true });
+  document.querySelector(`.task[data-task-id="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
 }
 document.addEventListener('keydown', keyboardMove);
 
 document.addEventListener('pointerdown', event => {
   const row = event.target.closest('.task:not(.drag-overlay)');
   if (!row || event.button !== 0 || drag || settling) return;
-  const handle = event.target.closest('.drag-handle');
-  if (!handle && (event.target.closest('button, a, input, textarea, .attachment-list, .attachment-status, .task-note') || event.pointerType === 'touch')) return;
-  if (handle) event.preventDefault();
+  if (event.target.closest('button, a, input, textarea, .attachment-list, .attachment-status, .task-note')) return;
+  event.preventDefault();
+  row.focus({ preventScroll: true });
   closeMenu();
   const section = row.closest('[data-section]').dataset.section;
-  drag = { id: row.dataset.taskId, row, section, index: [...lists[section].querySelectorAll('.task')].indexOf(row), startX: event.clientX, startY: event.clientY, x: event.clientX, y: event.clientY, pointerId: event.pointerId, active: false };
+  drag = { id: row.dataset.taskId, row, section, index: [...lists[section].querySelectorAll('.task')].indexOf(row), startX: event.clientX, startY: event.clientY, x: event.clientX, y: event.clientY, pointerId: event.pointerId, active: false, textTap: Boolean(event.target.closest('.task-text')), startedAt: performance.now() };
   document.body.setPointerCapture(event.pointerId);
 });
 
 function beginDrag() {
+  lastTextTap = null;
   const rect = drag.row.getBoundingClientRect();
   for (const list of Object.values(lists)) list.style.minHeight = `${list.getBoundingClientRect().height}px`;
   drag.origin = rect;
@@ -663,14 +762,25 @@ function finishDrag(cancel = false) {
   animation.finished.catch(() => {}).then(() => {
     finished.overlay.remove();
     target.classList.remove('is-settling');
-    $('.drag-handle', target)?.focus({ preventScroll: true });
+    target.focus({ preventScroll: true });
     settling = false;
     applyDeferredTasks();
   });
   announce(cancel ? 'Move cancelled.' : `Item moved to ${finished.section === 'later' ? 'Later' : 'Today'}.`);
 }
 
-document.addEventListener('pointerup', event => { if (event.pointerId === drag?.pointerId) finishDrag(); });
+document.addEventListener('pointerup', event => {
+  if (event.pointerId !== drag?.pointerId) return;
+  const tap = !drag.active && drag.textTap && performance.now() - drag.startedAt < 500
+    ? { id: drag.id, time: performance.now(), x: event.clientX, y: event.clientY, pointerType: event.pointerType }
+    : null;
+  finishDrag();
+  if (tap && lastTextTap && tap.id === lastTextTap.id && tap.pointerType === lastTextTap.pointerType
+    && tap.time - lastTextTap.time < 400 && Math.hypot(tap.x - lastTextTap.x, tap.y - lastTextTap.y) < 24) {
+    lastTextTap = null;
+    openTaskText(tap.id);
+  } else lastTextTap = tap;
+});
 document.addEventListener('pointercancel', () => finishDrag(true));
 document.addEventListener('lostpointercapture', event => { if (event.pointerId === drag?.pointerId) finishDrag(true); });
 window.addEventListener('blur', () => { if (drag) finishDrag(true); });

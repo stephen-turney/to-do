@@ -2,6 +2,7 @@ import { normalizeTasks, updatePriority, deleteTask, moveTask } from './state.js
 import { MAX_NOTE_LENGTH, normalizeNote } from './notes.js';
 
 export const MAX_TASKS = 1000;
+export const MAX_TASK_TEXT_LENGTH = 500;
 const validId = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value);
 const priorities = ['now', 'today', 'later'];
 
@@ -10,10 +11,16 @@ function requireId(value) {
   return value;
 }
 
+function taskText(value) {
+  if (typeof value !== 'string' || !value.trim() || value.trim().length > MAX_TASK_TEXT_LENGTH) {
+    throw new TypeError(`Task text must contain 1 to ${MAX_TASK_TEXT_LENGTH} characters.`);
+  }
+  return value.trim();
+}
+
 function newTask(value) {
-  if (!value || typeof value !== 'object' || typeof value.text !== 'string'
-    || !value.text.trim() || value.text.trim().length > 500) throw new TypeError('Task text must contain 1 to 500 characters.');
-  return { id: requireId(value.id), text: value.text.trim(), priority: 'today', completed: false };
+  if (!value || typeof value !== 'object') throw new TypeError('Invalid task.');
+  return { id: requireId(value.id), text: taskText(value.text), priority: 'today', completed: false };
 }
 
 export function validateOperation(action) {
@@ -21,6 +28,8 @@ export function validateOperation(action) {
   switch (action.type) {
     case 'add':
       return { type: 'add', task: newTask(action.task) };
+    case 'text':
+      return { type: 'text', id: requireId(action.id), text: taskText(action.text) };
     case 'priority':
       if (!priorities.includes(action.priority)) throw new TypeError('Invalid priority.');
       return { type: 'priority', id: requireId(action.id), priority: action.priority };
@@ -45,7 +54,7 @@ export function validateOperation(action) {
     case 'import': {
       if (!Array.isArray(action.tasks)) throw new TypeError('Invalid tasks to import.');
       if (action.tasks.length > MAX_TASKS) throw new TypeError('Too many tasks to import.');
-      const tasks = normalizeTasks(action.tasks).filter(task => validId(task.id) && task.text.length <= 500)
+      const tasks = normalizeTasks(action.tasks).filter(task => validId(task.id) && task.text.length <= MAX_TASK_TEXT_LENGTH)
         .map(({ attachments, ...task }) => task);
       return { type: 'import', tasks };
     }
@@ -66,6 +75,11 @@ export function applyOperation(tasks, input) {
     }
     case 'priority':
       return updatePriority(tasks, action.id, action.priority);
+    case 'text': {
+      const task = tasks.find(item => item.id === action.id);
+      if (!task || task.text === action.text) return tasks;
+      return tasks.map(item => item.id === action.id ? { ...item, text: action.text } : item);
+    }
     case 'complete':
       return tasks.map(task => task.id === action.id ? { ...task, completed: action.completed } : task);
     case 'note': {

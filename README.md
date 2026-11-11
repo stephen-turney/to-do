@@ -33,12 +33,13 @@ Keep the Worker name, `SharedList` class name, and the `shared-list` instance na
 ## Use
 
 - Type an item and press Enter or click the arrow button.
-- Drag an item by its handle (or its text with a mouse) to reorder it. The lifted item stays visible and snaps into position on release. Drag between Today and Later to change sections.
+- Double-click or double-tap an item's text to edit it (or focus the item and press F2). Press Enter or click the checkmark to save; press Escape or click the cancel icon to discard the edit.
+- Click and hold an item's text or open space, then drag to reorder it. On a touchscreen, drag from the item's text. The lifted item stays visible and snaps into position on release. Drag between Today and Later to change sections.
 - Right-click an item, or use its three-dot button, to choose **Now!**, **Today**, or **Later**. Now! items stay highlighted at the top.
 - Check an item to complete it. Use its menu to delete it.
-- Click the **+** beside an item's paperclip to add or edit a multiline note. Choose **Save note** to keep it or **Cancel** to discard the draft. Click the indented **Note** heading to collapse or expand it; this view preference is remembered in that browser.
+- Click the **+** beside an item's paperclip to add a multiline note, or edit its text directly while expanded. Choose **Save note** to keep changes or **Cancel** to discard the draft. Click the indented **Note** heading to collapse or expand it; this view preference is remembered in that browser. Click the trashcan beside the expanded heading to delete only the note.
 - Click an item's paperclip to attach files. Select multiple files at once, download them from the filenames below the item, or use the remove button beside a file. Each item supports up to 10 files, with a maximum of 25 MB per file.
-- With a drag handle focused, use Up/Down or Home/End to reorder, Right to move to Later, and Left to move to Today. Escape cancels a drag or closes the menu.
+- With an item focused, use Up/Down or Home/End to reorder, Right to move to Later, and Left to move to Today. Escape cancels a drag or closes the menu.
 
 Items, notes, completion, priority, and ordering are saved on Cloudflare and broadcast to other open devices. Save progress and connection issues appear below the lists; the status clears after edits are acknowledged by the server. While disconnected, saved edits remain queued locally and retry when the connection returns. Local cache and pending edits are a convenience; the Durable Object holds the shared list.
 
