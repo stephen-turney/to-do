@@ -31,6 +31,28 @@ h1 { font-family: 'Manrope', sans-serif; font-size: clamp(48px, 8vw, 76px); lett
 .task.is-now { background: #fbf4dc; border-color: #e8d797; }
 .task.is-now:hover { border-color: #d6bf6e; }
 .task-text { font-size: 14px; font-weight: 450; line-height: 1.5; overflow-wrap: anywhere; flex: 1; min-width: 0; }
+.task-content { flex: 1; min-width: 0; }
+.task-header { display: flex; align-items: center; gap: 10px; min-height: 28px; }
+.task.has-attachments { align-items: flex-start; }
+.task.has-attachments > .drag-handle { margin-top: -1px; }
+.task.has-attachments > .check-button { margin-top: 4px; }
+.attach-button { display: grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: 5px; background: transparent; color: #a3ad95; flex-shrink: 0; }
+.attach-button svg { width: 17px; height: 17px; }
+.attach-button:hover { background: #e7eadf; color: #657451; }
+.attach-button:disabled, .attachment-remove:disabled { cursor: progress; opacity: .45; }
+.attachment-list { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; list-style: none; padding: 0; margin: 7px 0 0; }
+.attachment { display: flex; align-items: center; gap: 7px; max-width: 100%; border: 1px solid #e3e7d9; background: #f7f9f1; border-radius: 6px; padding: 4px 5px 4px 8px; }
+.attachment-link { display: flex; align-items: center; gap: 6px; color: #69785a; font-size: 11px; text-decoration: none; min-width: 0; }
+.attachment-link:hover { text-decoration: underline; }
+.attachment-link:focus-visible { outline: 2px solid #7a805c; outline-offset: 3px; border-radius: 2px; }
+.attachment-link svg { width: 12px; height: 12px; flex-shrink: 0; }
+.attachment-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.attachment-size { color: #9aa58d; font-size: 9px; white-space: nowrap; flex-shrink: 0; }
+.attachment-remove { width: 20px; height: 20px; display: grid; place-items: center; border: 0; border-radius: 4px; background: transparent; color: #9ba68f; padding: 0; flex-shrink: 0; }
+.attachment-remove:hover { color: #9e705b; background: #e8ebdf; }
+.attachment-remove svg { width: 12px; height: 12px; }
+.attachment-status { margin: 7px 0 1px; font-size: 10px; line-height: 1.5; color: #899578; overflow-wrap: anywhere; }
+.attachment-status.has-error { color: #a36f54; }
 .drag-handle { display: flex; align-items: center; justify-content: center; border: 0; background: transparent; padding: 8px 3px; margin: -6px 0; color: #c2c6b8; cursor: grab; flex-shrink: 0; touch-action: none; }
 .drag-handle svg { width: 10px; height: 17px; fill: currentColor; stroke: none; }
 .task:hover .drag-handle, .drag-handle:focus-visible { color: #868e77; }
@@ -91,6 +113,9 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; user-select:
   .task-section { margin-top: 34px; }
   .task { min-height: 65px; gap: 10px; padding-left: 9px; padding-right: 10px; }
   .task-text { font-size: 13px; }
+  .task-header { gap: 6px; }
+  .attachment { gap: 5px; padding-left: 6px; }
+  .attachment-link { font-size: 10px; gap: 4px; }
   .priority-badge { font-size: 8px; padding: 5px 6px; }
   .section-heading { gap: 12px; }
   .page-footer { flex-direction: column; align-items: flex-start; gap: 13px; margin-top: 29px; }

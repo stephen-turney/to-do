@@ -1,10 +1,14 @@
 import { createTask, moveTask } from './state.js';
 import { SharedListClient } from './sync.js';
+import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS_PER_TASK } from './attachments.js';
 
 const $ = (selector, parent = document) => parent.querySelector(selector);
 const lists = { main: $('#main-list'), later: $('#later-list') };
 const input = $('#new-task');
 const menu = $('#priority-menu');
+const attachmentInput = $('#attachment-input');
+const attachmentStates = new Map();
+let attachmentTaskId = null;
 const motion = () => matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 220;
 let tasks = [];
 let syncStatus = { state: 'loading', pending: 0 };
@@ -18,6 +22,8 @@ const icon = (content, className = '') => `<svg class="${className}" viewBox="0 
 const checkIcon = icon('<path d="m5 10 3.2 3.2L15 6.5"/>');
 const gripIcon = '<svg viewBox="0 0 10 18" aria-hidden="true"><circle cx="3" cy="4" r="1.1"/><circle cx="7" cy="4" r="1.1"/><circle cx="3" cy="9" r="1.1"/><circle cx="7" cy="9" r="1.1"/><circle cx="3" cy="14" r="1.1"/><circle cx="7" cy="14" r="1.1"/></svg>';
 const dotsIcon = icon('<circle cx="4" cy="10" r="1.2"/><circle cx="10" cy="10" r="1.2"/><circle cx="16" cy="10" r="1.2"/>');
+const paperclipIcon = icon('<path d="m7 11 6-6a2.2 2.2 0 0 1 3.1 3.1l-8 8a3.8 3.8 0 0 1-5.4-5.4l8-8"/><path d="m5 12 7-7"/>');
+const removeIcon = icon('<path d="m6 6 8 8M14 6l-8 8"/>');
 
 function announce(text) { $('#announcement').textContent = text; }
 
@@ -25,15 +31,161 @@ function rowFor(task) {
   const row = document.createElement('li');
   row.className = `task${task.priority === 'now' ? ' is-now' : ''}${task.completed ? ' is-complete' : ''}`;
   row.dataset.taskId = task.id;
-  row.innerHTML = `<button type="button" class="drag-handle" aria-describedby="drag-help">${gripIcon}</button><button type="button" class="check-button" role="checkbox">${checkIcon}</button><span class="task-text"></span>${task.priority === 'now' ? '<span class="priority-badge">NOW!</span>' : ''}<button type="button" class="menu-trigger" aria-haspopup="menu" aria-expanded="false">${dotsIcon}</button>`;
+  row.innerHTML = `<button type="button" class="drag-handle" aria-describedby="drag-help">${gripIcon}</button><button type="button" class="check-button" role="checkbox">${checkIcon}</button><div class="task-content"><div class="task-header"><span class="task-text"></span>${task.priority === 'now' ? '<span class="priority-badge">NOW!</span>' : ''}<button type="button" class="attach-button">${paperclipIcon}</button><button type="button" class="menu-trigger" aria-haspopup="menu" aria-expanded="false">${dotsIcon}</button></div><ul class="attachment-list" aria-label="Attachments" hidden></ul><p class="attachment-status" role="status" hidden></p></div>`;
   $('.task-text', row).textContent = task.text;
   $('.drag-handle', row).setAttribute('aria-label', `Drag ${task.text}`);
   const checkbox = $('.check-button', row);
   checkbox.setAttribute('aria-label', task.completed ? `Mark ${task.text} incomplete` : `Complete ${task.text}`);
   checkbox.setAttribute('aria-checked', String(task.completed));
   $('.menu-trigger', row).setAttribute('aria-label', `Set priority for ${task.text}`);
+  const attachButton = $('.attach-button', row);
+  attachButton.setAttribute('aria-label', `Attach files to ${task.text}`);
+  attachButton.title = `Attach files (up to ${MAX_ATTACHMENTS_PER_TASK}, 25 MB each)`;
+  const attachments = task.attachments || [];
+  const attachmentList = $('.attachment-list', row);
+  attachmentList.hidden = !attachments.length;
+  for (const attachment of attachments) {
+    const item = document.createElement('li');
+    item.className = 'attachment';
+    const link = document.createElement('a');
+    link.className = 'attachment-link';
+    link.href = attachmentPath(task.id, attachment.id);
+    link.download = attachment.name;
+    link.setAttribute('aria-label', attachment.name);
+    link.title = attachment.name;
+    link.innerHTML = `${paperclipIcon}<span class="attachment-name"></span>`;
+    $('.attachment-name', link).textContent = attachment.name;
+    const size = document.createElement('span');
+    size.className = 'attachment-size';
+    size.textContent = fileSize(attachment.size);
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'attachment-remove';
+    remove.dataset.attachmentId = attachment.id;
+    remove.setAttribute('aria-label', `Remove ${attachment.name} from ${task.text}`);
+    remove.title = 'Remove file';
+    remove.innerHTML = removeIcon;
+    item.append(link, size, remove);
+    attachmentList.append(item);
+  }
+  updateAttachmentRow(task.id, row);
   return row;
 }
+
+function attachmentPath(taskId, fileId) {
+  return `/api/tasks/${encodeURIComponent(taskId)}/attachments/${encodeURIComponent(fileId)}`;
+}
+
+function fileSize(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(bytes < 10 * 1024 * 1024 ? 1 : 0)} MB`;
+}
+
+function updateAttachmentRow(id, row = document.querySelector(`.task:not(.drag-overlay)[data-task-id="${CSS.escape(id)}"]`)) {
+  if (!row) return;
+  const state = attachmentStates.get(id);
+  const status = $('.attachment-status', row);
+  status.hidden = !state?.message;
+  status.textContent = state?.message || '';
+  status.classList.toggle('has-error', Boolean(state?.error));
+  row.classList.toggle('has-attachments', Boolean($('.attachment-list', row).children.length || state?.message));
+  $('.attach-button', row).disabled = Boolean(state?.busy);
+  for (const button of row.querySelectorAll('.attachment-remove')) button.disabled = Boolean(state?.busy);
+}
+
+function attachmentStatus(id, state) {
+  if (state && (state.busy || tasks.some(task => task.id === id))) attachmentStates.set(id, state);
+  else attachmentStates.delete(id);
+  updateAttachmentRow(id);
+  updateSaveStatus();
+  if (state?.error) announce(state.message);
+}
+
+async function attachmentRequest(path, options, timeout = 120000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeout);
+  try {
+    const response = await fetch(path, { ...options, signal: controller.signal, cache: 'no-store' });
+    let result;
+    try { result = await response.json(); } catch { /* The status still describes a failed request. */ }
+    if (!response.ok) throw new Error(result?.error || `File request failed (${response.status}). Please try again.`);
+    return result;
+  } catch (error) {
+    if (error.name === 'AbortError') throw new Error('The file request timed out. Reconnect to check whether it finished.');
+    if (error instanceof TypeError) throw new Error('Connection lost. Reconnect and try the file again.');
+    throw error;
+  } finally { clearTimeout(timer); }
+}
+
+async function waitForSavedTask(id) {
+  const deadline = Date.now() + 8000;
+  while (Date.now() < deadline) {
+    if (!tasks.some(task => task.id === id)) throw new Error('This item was deleted.');
+    const snapshot = await attachmentRequest('/api/list', { method: 'GET' }, Math.min(5000, deadline - Date.now()));
+    sync.receiveSnapshot(snapshot);
+    if (snapshot.tasks.some(task => task.id === id)) return;
+    if (!syncStatus.pending) throw new Error('This item is no longer available.');
+    await new Promise(resolve => setTimeout(resolve, 250));
+  }
+  throw new Error('The item is still saving. Please try attaching the file again.');
+}
+
+async function uploadAttachments(id, files) {
+  const task = tasks.find(task => task.id === id);
+  if (!task || !files.length || attachmentStates.get(id)?.busy) return;
+  if (navigator.onLine === false) { attachmentStatus(id, { error: true, message: 'You are offline. Connect and choose the files again.' }); return; }
+  const tooLarge = files.find(file => file.size > MAX_ATTACHMENT_BYTES);
+  if (tooLarge) { attachmentStatus(id, { error: true, message: `${tooLarge.name} exceeds 25 MB.` }); return; }
+  if ((task.attachments?.length || 0) + files.length > MAX_ATTACHMENTS_PER_TASK) {
+    attachmentStatus(id, { error: true, message: `Up to ${MAX_ATTACHMENTS_PER_TASK} files per item.` });
+    return;
+  }
+  let uploaded = 0;
+  attachmentStatus(id, { busy: true, message: 'Preparing upload…' });
+  try {
+    await waitForSavedTask(id);
+    for (const file of files) {
+      attachmentStatus(id, { busy: true, message: `Uploading ${file.name}${files.length > 1 ? ` (${uploaded + 1} of ${files.length})` : ''}…` });
+      const snapshot = await attachmentRequest(attachmentPath(id, crypto.randomUUID()), {
+        method: 'PUT',
+        headers: { 'Content-Type': file.type || 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name) },
+        body: file,
+      });
+      uploaded++;
+      sync.receiveSnapshot(snapshot);
+    }
+    attachmentStatus(id, null);
+    announce(`Attached ${uploaded} ${uploaded === 1 ? 'file' : 'files'} to ${task.text}.`);
+  } catch (error) {
+    attachmentStatus(id, { error: true, message: `${uploaded ? `${uploaded} of ${files.length} files uploaded. ` : ''}${error.message}` });
+  }
+  document.querySelector(`[data-task-id="${CSS.escape(id)}"] .attach-button`)?.focus({ preventScroll: true });
+}
+
+async function removeAttachment(id, fileId) {
+  const task = tasks.find(task => task.id === id);
+  const file = task?.attachments?.find(file => file.id === fileId);
+  if (!file || attachmentStates.get(id)?.busy) return;
+  if (navigator.onLine === false) { attachmentStatus(id, { error: true, message: 'You are offline. Connect to remove the file.' }); return; }
+  attachmentStatus(id, { busy: true, message: `Removing ${file.name}…` });
+  try {
+    const snapshot = await attachmentRequest(attachmentPath(id, fileId), { method: 'DELETE' });
+    sync.receiveSnapshot(snapshot);
+    attachmentStatus(id, null);
+    announce(`Removed ${file.name}.`);
+  } catch (error) {
+    attachmentStatus(id, { error: true, message: error.message });
+  }
+  document.querySelector(`[data-task-id="${CSS.escape(id)}"] .attach-button`)?.focus({ preventScroll: true });
+}
+
+attachmentInput.addEventListener('change', () => {
+  const id = attachmentTaskId;
+  const files = [...attachmentInput.files];
+  attachmentInput.value = '';
+  if (id) void uploadAttachments(id, files);
+});
 
 function positions() {
   return new Map([...document.querySelectorAll('.task:not(.drag-overlay):not([hidden])')].map(row => [row.dataset.taskId, row.getBoundingClientRect()]));
@@ -73,6 +225,7 @@ function render(before = new Map()) {
 
 function updateSaveStatus() {
   const status = $('#save-status');
+  const filesBusy = [...attachmentStates.values()].some(state => state.busy);
   const labels = {
     loading: 'Connecting…',
     saving: 'Saving…',
@@ -81,7 +234,7 @@ function updateSaveStatus() {
     error: 'Could not save change',
   };
   status.classList.toggle('has-error', ['offline', 'error'].includes(syncStatus.state));
-  status.innerHTML = `<span class="save-dot"></span>${labels[syncStatus.state] || labels.loading}`;
+  status.innerHTML = `<span class="save-dot"></span>${filesBusy ? 'Updating files…' : labels[syncStatus.state] || labels.loading}`;
 }
 
 function receiveTasks(next) {
@@ -93,6 +246,7 @@ function receiveTasks(next) {
   const focusedClass = focusedButton?.classList[0];
   closeMenu();
   tasks = next;
+  for (const [id, state] of attachmentStates) if (!state.busy && !tasks.some(task => task.id === id)) attachmentStates.delete(id);
   render(before);
   if (focusedId && focusedClass) document.querySelector(`[data-task-id="${CSS.escape(focusedId)}"] .${focusedClass}`)?.focus({ preventScroll: true });
 }
@@ -155,6 +309,16 @@ function openMenu(id, anchor, x, y) {
 document.addEventListener('click', event => {
   const row = event.target.closest('.task:not(.drag-overlay)');
   if (!row || drag || settling) return;
+  if (event.target.closest('.attach-button')) {
+    if (attachmentStates.get(row.dataset.taskId)?.busy) return;
+    closeMenu();
+    attachmentTaskId = row.dataset.taskId;
+    attachmentInput.value = '';
+    attachmentInput.click();
+    return;
+  }
+  const remove = event.target.closest('.attachment-remove');
+  if (remove) { void removeAttachment(row.dataset.taskId, remove.dataset.attachmentId); return; }
   if (event.target.closest('.check-button')) {
     const task = tasks.find(task => task.id === row.dataset.taskId);
     if (!task) return;
@@ -172,6 +336,7 @@ document.addEventListener('click', event => {
 });
 
 document.addEventListener('contextmenu', event => {
+  if (event.target.closest('.attachment-list, .attachment-status')) return;
   const row = event.target.closest('.task:not(.drag-overlay)');
   if (!row) return;
   event.preventDefault();
@@ -236,7 +401,7 @@ document.addEventListener('pointerdown', event => {
   const row = event.target.closest('.task:not(.drag-overlay)');
   if (!row || event.button !== 0 || drag || settling) return;
   const handle = event.target.closest('.drag-handle');
-  if (!handle && (event.target.closest('button') || event.pointerType === 'touch')) return;
+  if (!handle && (event.target.closest('button, a, input, .attachment-list, .attachment-status') || event.pointerType === 'touch')) return;
   if (handle) event.preventDefault();
   closeMenu();
   const section = row.closest('[data-section]').dataset.section;

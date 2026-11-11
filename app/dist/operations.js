@@ -38,7 +38,8 @@ export function validateOperation(action) {
     case 'import': {
       if (!Array.isArray(action.tasks)) throw new TypeError('Invalid tasks to import.');
       if (action.tasks.length > MAX_TASKS) throw new TypeError('Too many tasks to import.');
-      const tasks = normalizeTasks(action.tasks).filter(task => validId(task.id) && task.text.length <= 500);
+      const tasks = normalizeTasks(action.tasks).filter(task => validId(task.id) && task.text.length <= 500)
+        .map(({ attachments, ...task }) => task);
       return { type: 'import', tasks };
     }
     default:

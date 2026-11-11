@@ -14,5 +14,8 @@
   },
   "exports": {
     "SharedList": { "type": "durable-object", "storage": "sqlite" }
-  }
+  },
+  "r2_buckets": [
+    { "binding": "ATTACHMENTS" }
+  ]
 }

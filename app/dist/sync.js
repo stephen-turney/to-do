@@ -178,6 +178,12 @@ export class SharedListClient {
     if (!stored || stored.revision <= snapshot.revision) writeJSON(CACHE_KEY, snapshot);
   }
 
+  receiveSnapshot(value) {
+    this.acceptSnapshot(value);
+    this.emitTasks();
+    this.emitStatus();
+  }
+
   migrateLegacy() {
     if (this.migrationChecked) return;
     this.migrationChecked = true;
