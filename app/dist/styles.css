@@ -59,13 +59,13 @@ h1 { font-family: 'Manrope', sans-serif; font-size: clamp(48px, 8vw, 76px); lett
 .task-text-form svg { width: 16px; height: 16px; }
 .is-editing-text .task-header { flex-wrap: wrap; }
 .is-editing-text .task-text-form { flex-basis: 100%; }
-.task-content { flex: 1; min-width: 0; }
+.task-content { flex: 1; min-width: 0; --note-indent: 13px; --note-padding: 12px; }
 .task-header { display: flex; align-items: center; gap: 10px; min-height: 28px; touch-action: none; user-select: none; }
 .task.has-attachments, .task.has-note { align-items: flex-start; }
 .task.has-attachments > .check-button, .task.has-note > .check-button { margin-top: 4px; }
 .note-button { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 5px; background: transparent; color: var(--muted); flex-shrink: 0; font-size: 21px; font-weight: 400; line-height: 1; }
 .note-button:hover { background: var(--surface-hover); color: var(--text); }
-.task-note { margin: 9px 0 3px 13px; padding-left: 12px; border-left: 1px solid var(--border); min-width: 0; cursor: auto; }
+.task-note { margin: 9px 0 3px var(--note-indent); padding-left: var(--note-padding); border-left: 1px solid var(--border); min-width: 0; cursor: auto; }
 .note-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; }
 .note-delete { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; flex-shrink: 0; border: 0; border-radius: 5px; background: transparent; color: var(--muted); }
 .note-delete:hover { background: var(--surface-hover); color: var(--text); }
@@ -86,6 +86,7 @@ h1 { font-family: 'Manrope', sans-serif; font-size: clamp(48px, 8vw, 76px); lett
 .attach-button:hover { background: var(--surface-hover); color: var(--text); }
 .attach-button:disabled, .attachment-remove:disabled { cursor: progress; opacity: .45; }
 .attachment-list { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; list-style: none; padding: 0; margin: 7px 0 0; cursor: auto; }
+.has-note .attachment-list { margin-left: calc(var(--note-indent) + var(--note-padding) + 1px); }
 .attachment { display: flex; align-items: center; gap: 7px; max-width: 100%; border: 1px solid var(--border); background: var(--surface-raised); border-radius: 6px; padding: 4px 5px 4px 8px; }
 .attachment-link { display: flex; align-items: center; gap: 6px; color: var(--text-secondary); font-size: 11px; text-decoration: none; min-width: 0; }
 .attachment-link:hover { text-decoration: underline; }
@@ -148,7 +149,7 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; user-select:
   .task { min-height: 65px; gap: 10px; padding-left: 9px; padding-right: 10px; }
   .task-text { font-size: 13px; }
   .task-header { gap: 6px; }
-  .task-note { margin-left: 7px; padding-left: 9px; }
+  .task-content { --note-indent: 7px; --note-padding: 9px; }
   .note-input { font-size: 11px; }
   .attachment { gap: 5px; padding-left: 6px; }
   .attachment-link { font-size: 10px; gap: 4px; }
