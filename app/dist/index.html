@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f7f7f2">
+    <meta name="description" content="A simple to-do list with three priorities and drag-and-drop organization.">
+    <title>TO DO</title>
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg">
+    <link rel="stylesheet" href="./styles.css">
+    <script type="module" src="./app.js"></script>
+  </head>
+  <body>
+    <main class="app">
+      <header class="page-header">
+        <h1>TO DO</h1>
+      </header>
+
+      <form class="add-form" id="add-form" autocomplete="off">
+        <span class="input-plus" aria-hidden="true">+</span>
+        <input id="new-task" name="task" aria-label="New task" placeholder="New item" maxlength="500">
+        <button type="submit" class="add-button" aria-label="Add item">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M15 4v7H5m4-4-4 4 4 4"/></svg>
+        </button>
+      </form>
+
+      <section class="task-section" id="main-section" aria-labelledby="today-heading">
+        <div class="section-heading">
+          <h2 id="today-heading">Today <span class="task-count" id="main-count">0</span></h2>
+          <span class="separator"></span>
+        </div>
+        <ul class="task-list" id="main-list" data-section="main" aria-label="Today's tasks"></ul>
+      </section>
+
+      <section class="task-section later-section" id="later-section" aria-labelledby="later-heading">
+        <div class="section-heading">
+          <h2 id="later-heading">Later <span class="task-count" id="later-count">0</span></h2>
+          <span class="separator"></span>
+        </div>
+        <ul class="task-list" id="later-list" data-section="later" aria-label="Later tasks"></ul>
+      </section>
+
+      <footer class="page-footer">
+        <p class="interaction-hint"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5M2 8h9"/></svg> Drag to reorder <span class="hint-dot">·</span> Right-click to prioritize</p>
+        <p id="save-status" class="save-status"><span class="save-dot"></span> Saved on this device</p>
+      </footer>
+      <p class="completion-summary" id="completion-summary" hidden></p>
+      <p class="sr-only" id="drag-help">Use arrow up and down to reorder. Use arrow right to move to Later and arrow left to move to Today.</p>
+      <p class="sr-only" aria-live="polite" id="announcement"></p>
+      <noscript><p>Please enable JavaScript to use your to-do list.</p></noscript>
+    </main>
+
+    <div class="priority-menu" id="priority-menu" role="menu" aria-label="Task priority" hidden>
+      <p class="menu-label" aria-hidden="true">SET PRIORITY</p>
+      <button type="button" role="menuitemradio" aria-label="Now!" aria-checked="false" data-priority="now"><span class="priority-dot now-dot"></span><span>Now!</span><span class="menu-check" aria-hidden="true">✓</span></button>
+      <button type="button" role="menuitemradio" aria-label="Today" aria-checked="false" data-priority="today"><span class="priority-dot today-dot"></span><span>Today</span><span class="menu-check" aria-hidden="true">✓</span></button>
+      <button type="button" role="menuitemradio" aria-label="Later" aria-checked="false" data-priority="later"><span class="priority-dot later-dot"></span><span>Later</span><span class="menu-check" aria-hidden="true">✓</span></button>
+      <div class="menu-divider" role="separator"></div>
+      <button type="button" class="delete-action" role="menuitem" id="delete-task"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 5h12M8 5V3h4v2M6 5l1 12h6l1-12M9 8v6m2-6v6"/></svg><span>Delete item</span></button>
+    </div>
+  </body>
+</html>
