@@ -132,6 +132,73 @@ test('sub-item changes sync to a separate device and survive reloads', async ({ 
   }
 });
 
+test('dragging sub-items saves their order and cancels drops on another task', async ({ page, request }) => {
+  const prepare = row(page, 'prepare');
+  const travel = row(page, 'travel');
+  const handle = text => prepare.getByRole('button', { name: `Reorder sub-item ${text}`, exact: true });
+  await mutate(request, { type: 'add', task: { id: 'prepare', text: 'Prepare' } });
+  for (const text of ['Pack', 'Plan', 'Book']) {
+    await mutate(request, { type: 'subitem-add', id: 'prepare', subitem: { id: text.toLowerCase(), text } });
+  }
+  await mutate(request, { type: 'subitem-complete', id: 'prepare', subitemId: 'pack', completed: true });
+  await mutate(request, { type: 'add', task: { id: 'travel', text: 'Travel' } });
+  await mutate(request, { type: 'subitem-add', id: 'travel', subitem: { id: 'pack', text: 'Fly' } });
+  const pack = handle('Pack');
+  const book = prepare.locator('.subitem[data-subitem-id="book"]');
+  const plan = prepare.locator('.subitem[data-subitem-id="plan"]');
+  await expect(book).toBeVisible();
+  const bounds = await book.boundingBox();
+  await pack.dragTo(book, { targetPosition: { x: 10, y: bounds.height - 2 } });
+  await expect(prepare.locator('.subitem-text')).toHaveText(['Plan', 'Book', 'Pack']);
+  await saved(page);
+
+  const foreignItem = travel.locator('.subitem');
+  await foreignItem.scrollIntoViewIfNeeded();
+  await handle('Plan').hover();
+  const last = await pack.boundingBox();
+  const foreign = await foreignItem.boundingBox();
+  await page.mouse.down();
+  await page.mouse.move(last.x + last.width / 2, last.y + last.height - 2, { steps: 8 });
+  await page.mouse.move(foreign.x + foreign.width / 2, foreign.y + foreign.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await expect(prepare.locator('.subitem-text')).toHaveText(['Plan', 'Book', 'Pack']);
+  await expect(travel.locator('.subitem-text')).toHaveText(['Fly']);
+  await handle('Book').dragTo(plan, { targetPosition: { x: 10, y: 2 } });
+  await expect(prepare.locator('.subitem-text')).toHaveText(['Book', 'Plan', 'Pack']);
+  await saved(page);
+
+  const { tasks } = await (await request.get('/api/list')).json();
+  expect(tasks.map(task => task.id)).toEqual(['prepare', 'travel']);
+  expect(tasks[0].subitems.map(item => item.id)).toEqual(['book', 'plan', 'pack']);
+  await page.reload();
+  await expect(prepare.locator('.subitem-text')).toHaveText(['Book', 'Plan', 'Pack']);
+  await expect(prepare.getByRole('checkbox', { name: 'Mark sub-item Pack incomplete', exact: true }))
+    .toHaveAttribute('aria-checked', 'true');
+});
+
+test('keyboard reordering keeps the moved sub-item focused and in view', async ({ page, request }) => {
+  await page.setViewportSize({ width: 375, height: 420 });
+  const id = await add(page, 'Review');
+  const steps = Array.from({ length: 15 }, (_, index) => `Step ${index + 1}`);
+  for (const text of steps) {
+    await mutate(request, { type: 'subitem-add', id, subitem: { id: randomUUID(), text } });
+  }
+  const items = row(page, id).locator('.subitem-text');
+  await expect(items).toHaveText(steps);
+  const handle = row(page, id).getByRole('button', { name: 'Reorder sub-item Step 1', exact: true });
+  await handle.scrollIntoViewIfNeeded();
+  await handle.press('End');
+  await expect(items).toHaveText([...steps.slice(1), steps[0]]);
+  await saved(page);
+  await expect(handle).toBeFocused();
+  await expect(handle).toBeInViewport({ ratio: 1 });
+  await handle.press('Home');
+  await expect(items).toHaveText(steps);
+  await expect(handle).toBeInViewport({ ratio: 1 });
+  await handle.press('ArrowDown');
+  await expect(items).toHaveText([steps[1], steps[0], ...steps.slice(2)]);
+});
+
 test('incoming updates preserve sub-item drafts and selection while remote deletions remove editors', async ({ page, request }) => {
   const parent = 'Keep drafts while collaborating';
   const id = await add(page, parent);

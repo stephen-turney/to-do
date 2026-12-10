@@ -25,6 +25,20 @@ function newTask(value) {
   return { id: requireId(value.id), text: taskText(value.text), priority: 'today', completed: false };
 }
 
+function moveAnchors(action) {
+  return {
+    beforeId: action.beforeId == null ? null : requireId(action.beforeId),
+    afterId: action.afterId == null ? null : requireId(action.afterId),
+  };
+}
+
+function insertionIndex(items, { beforeId, afterId }) {
+  const before = items.findIndex(item => item.id === beforeId);
+  if (before >= 0) return before;
+  const after = items.findIndex(item => item.id === afterId);
+  return after >= 0 ? after + 1 : items.length;
+}
+
 export function validateOperation(action) {
   if (!action || typeof action !== 'object' || Array.isArray(action)) throw new TypeError('Invalid list action.');
   switch (action.type) {
@@ -46,6 +60,8 @@ export function validateOperation(action) {
       return { type: 'subitem-complete', id: requireId(action.id), subitemId: requireId(action.subitemId), completed: action.completed };
     case 'subitem-delete':
       return { type: 'subitem-delete', id: requireId(action.id), subitemId: requireId(action.subitemId) };
+    case 'subitem-move':
+      return { type: 'subitem-move', id: requireId(action.id), subitemId: requireId(action.subitemId), ...moveAnchors(action) };
     case 'priority':
       if (!priorities.includes(action.priority)) throw new TypeError('Invalid priority.');
       return { type: 'priority', id: requireId(action.id), priority: action.priority };
@@ -66,11 +82,7 @@ export function validateOperation(action) {
       return { type: 'delete', id: requireId(action.id) };
     case 'move':
       if (!['main', 'later'].includes(action.section)) throw new TypeError('Invalid list section.');
-      return {
-        type: 'move', id: requireId(action.id), section: action.section,
-        beforeId: action.beforeId == null ? null : requireId(action.beforeId),
-        afterId: action.afterId == null ? null : requireId(action.afterId),
-      };
+      return { type: 'move', id: requireId(action.id), section: action.section, ...moveAnchors(action) };
     case 'import': {
       if (!Array.isArray(action.tasks)) throw new TypeError('Invalid tasks to import.');
       if (action.tasks.length > MAX_TASKS) throw new TypeError('Too many tasks to import.');
@@ -108,6 +120,17 @@ export function applyOperation(tasks, input) {
       }
       return tasks.map(item => item.id === action.id
         ? { ...item, subitems: [...(item.subitems || []), action.subitem] } : item);
+    }
+    case 'subitem-move': {
+      const task = tasks.find(item => item.id === action.id);
+      const items = task?.subitems || [];
+      const from = items.findIndex(item => item.id === action.subitemId);
+      if (from < 0) return tasks;
+      const reordered = items.filter(item => item.id !== action.subitemId);
+      const to = insertionIndex(reordered, action);
+      if (from === to) return tasks;
+      reordered.splice(to, 0, items[from]);
+      return tasks.map(item => item === task ? { ...item, subitems: reordered } : item);
     }
     case 'subitem-text':
     case 'subitem-complete':
@@ -150,10 +173,7 @@ export function applyOperation(tasks, input) {
       return deleteTask(tasks, action.id);
     case 'move': {
       const destination = tasks.filter(task => task.id !== action.id && sectionForTask(task) === action.section);
-      const before = destination.findIndex(task => task.id === action.beforeId);
-      const after = destination.findIndex(task => task.id === action.afterId);
-      const index = before >= 0 ? before : after >= 0 ? after + 1 : destination.length;
-      return moveTask(tasks, action.id, action.section, index);
+      return moveTask(tasks, action.id, action.section, insertionIndex(destination, action));
     }
     case 'import':
       return tasks.length === 0 ? action.tasks : tasks;

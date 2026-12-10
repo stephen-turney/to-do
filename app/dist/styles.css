@@ -81,6 +81,11 @@ h1 { font-family: 'Manrope', sans-serif; font-size: clamp(48px, 8vw, 76px); lett
 .subitems-progress { margin-left: auto; font-size: 9px; }
 .subitem-list { list-style: none; padding: 0; margin: 0; }
 .subitem { display: flex; align-items: center; gap: 9px; min-height: 36px; }
+.subitem-handle { display: grid; place-items: center; width: 26px; height: 32px; padding: 0; border: 0; border-radius: 4px; flex-shrink: 0; background: transparent; color: var(--muted); cursor: grab; touch-action: none; user-select: none; }
+.subitem-handle:hover, .subitem-handle:focus-visible { background: var(--surface-hover); color: var(--text); }
+.subitem-handle svg { width: 15px; height: 15px; }
+.subitem.drag-overlay { background: var(--surface-raised); border-radius: 5px; }
+.subitem-list > .drop-placeholder { border-radius: 5px; }
 .subitem-check { display: grid; place-items: center; width: 17px; height: 17px; padding: 0; border: 1.5px solid var(--border-strong); border-radius: 4px; background: transparent; flex-shrink: 0; }
 .subitem-check svg { width: 12px; height: 12px; stroke-width: 2; opacity: 0; }
 .subitem-check:hover { border-color: var(--focus); background: var(--surface-hover); }

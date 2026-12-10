@@ -34,6 +34,7 @@ Keep the Worker name, `SharedList` class name, and the `shared-list` instance na
 
 - Type an item and press Enter or click the arrow button.
 - Click a task's checklist icon, or choose **Add sub-item** from its menu, to add an indented checklist inside it. Press Enter to save and add another; press Escape or click Cancel to finish. Check sub-items independently, click their text to edit, or use their trashcan to delete them. Sub-items stay with the parent through moves, completion, and History; each task supports up to 100.
+- When a task has two or more sub-items, drag a grip to reorder its checklist. Press Escape or release outside the checklist to cancel. With a grip focused, use Up, Down, Home, or End to move the sub-item.
 - Double-click or double-tap an item's text to edit it (or focus the item and press F2). Press Enter or click the checkmark to save; press Escape or click the cancel icon to discard the edit.
 - Click and hold an item's text or open space, then drag to reorder it. On a touchscreen, drag from the item's text. The lifted item stays visible and snaps into position on release. Drag between Today and Later to change sections.
 - Right-click an item, or use its three-dot button, to choose **Now!**, **Today**, or **Later**. Now! items stay highlighted at the top.

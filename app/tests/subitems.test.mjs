@@ -8,6 +8,7 @@ import { rolloverCompletedTasks } from '../dist/completion.js';
 const task = (id = 'parent') => ({ id, text: id, priority: 'today', completed: false });
 const subitem = (id = 'child', completed = false) => ({ id, text: id, completed });
 const add = (id = 'child', parentId = 'parent') => ({ type: 'subitem-add', id: parentId, subitem: { id, text: id } });
+const move = (subitemId, beforeId, afterId) => ({ type: 'subitem-move', id: 'parent', subitemId, beforeId, afterId });
 
 test('sub-item normalization rejects malformed content and strips unrelated fields', () => {
   assert.deepEqual(normalizeSubitems([
@@ -46,6 +47,7 @@ test('new sub-item actions validate and sanitize the payload', () => {
     { type: 'subitem-text', id: 'parent', subitemId: 'bad id', text: 'valid' },
     { type: 'subitem-complete', id: 'parent', subitemId: 'child', completed: 'true' },
     { type: 'subitem-delete', id: 'parent', subitemId: null },
+    move(null, 'sibling'), move('child', 'bad id'), move('child', null, 10),
   ]) assert.throws(() => validateOperation(action), TypeError);
   assert.equal(validateOperation({ type: 'subitem-text', id: 'parent', subitemId: 'child',
     text: ` ${'x'.repeat(MAX_TASK_TEXT_LENGTH)} ` }).text.length, MAX_TASK_TEXT_LENGTH);
@@ -68,17 +70,36 @@ test('independent device edits compose per sub-item and retries are idempotent',
   assert.deepEqual(tasks, [task()]);
 });
 
+test('sub-item moves use sibling anchors across concurrent edits and retries', () => {
+  const a = subitem('a');
+  const b = subitem('b');
+  const c = { ...subitem('c', true), text: 'Edited on another device' };
+  const inserted = subitem('inserted');
+  const other = { ...task('other'), subitems: [subitem('c')] };
+  const tasks = [{ ...task(), subitems: [a, inserted, b, c] }, other];
+  const action = move('c', 'b', 'a');
+  const moved = applyOperation(tasks, action);
+  assert.deepEqual(moved[0].subitems, [a, inserted, c, b]);
+  assert.equal(moved[1], other);
+  assert.equal(applyOperation(moved, action), moved);
+  const deletedAnchor = applyOperation(tasks, { type: 'subitem-delete', id: 'parent', subitemId: 'b' });
+  assert.deepEqual(applyOperation(deletedAnchor, action)[0].subitems, [a, c, inserted]);
+  assert.deepEqual(applyOperation(tasks, move('a', 'removed', 'also-removed'))[0].subitems, [inserted, b, c, a]);
+});
+
 test('stale sub-item edits and missing parents never restore deleted data', () => {
   const tasks = [task()];
   for (const action of [
     { type: 'subitem-text', id: 'parent', subitemId: 'child', text: 'Late edit' },
     { type: 'subitem-complete', id: 'parent', subitemId: 'child', completed: true },
     { type: 'subitem-delete', id: 'parent', subitemId: 'child' },
+    move('child', 'sibling'),
     add('child', 'deleted-parent'),
   ]) assert.equal(applyOperation(tasks, action), tasks);
   const withChild = applyOperation(tasks, add());
   const deleted = applyOperation(withChild, { type: 'delete', id: 'parent' });
   assert.deepEqual(applyOperation(deleted, add()), []);
+  assert.equal(applyOperation(deleted, move('child', 'sibling')), deleted);
 });
 
 test('sub-item checkboxes and parent completion remain independent through priority, movement, and history', () => {
@@ -118,6 +139,7 @@ test('sub-item actions preserve unrelated tasks and fields without mutating froz
   const other = Object.freeze(task('other'));
   const tasks = Object.freeze([parent, other]);
   for (const action of [add('new'),
+    move('child', null, 'sibling'),
     { type: 'subitem-text', id: 'parent', subitemId: 'child', text: 'Changed' },
     { type: 'subitem-complete', id: 'parent', subitemId: 'child', completed: true },
     { type: 'subitem-delete', id: 'parent', subitemId: 'child' },

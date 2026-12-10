@@ -6,6 +6,7 @@ const checklistIcon = svg('<path d="m3 5 1.5 1.5L7 3.5M10 5h7M3 11h4M10 11h7M5 1
 const checkIcon = svg('<path d="m5 10 3.2 3.2L15 6.5"/>');
 const cancelIcon = svg('<path d="m6 6 8 8M14 6l-8 8"/>');
 const trashIcon = svg('<path d="M3 5h14M8 2h4l1 3M5 5l1 12h8l1-12M8 8v6M12 8v6"/>');
+const gripIcon = svg('<path d="M7 5h.01M13 5h.01M7 10h.01M13 10h.01M7 15h.01M13 15h.01" stroke-width="3"/>');
 
 export function createSubitemUI({ getTasks, render, change, focusTask, closeMenu, isBusy }) {
   const drafts = new Map();
@@ -112,6 +113,16 @@ export function createSubitemUI({ getTasks, render, change, focusTask, closeMenu
       const child = document.createElement('li');
       child.className = `subitem${item.completed ? ' is-complete' : ''}`;
       child.dataset.subitemId = item.id;
+      if (items.length > 1) {
+        const handle = document.createElement('button');
+        handle.type = 'button';
+        handle.className = 'subitem-handle';
+        handle.innerHTML = gripIcon;
+        handle.setAttribute('aria-label', `Reorder sub-item ${item.text}`);
+        handle.setAttribute('aria-describedby', 'subitem-drag-help');
+        handle.title = 'Drag to reorder, or use the Up and Down arrow keys';
+        child.append(handle);
+      }
       const checkbox = document.createElement('button');
       checkbox.type = 'button';
       checkbox.className = 'subitem-check';
@@ -167,6 +178,16 @@ export function createSubitemUI({ getTasks, render, change, focusTask, closeMenu
     }
   }
 
+  function move(id, subitemId, index) {
+    const items = taskFor(id)?.subitems || [];
+    const from = items.findIndex(item => item.id === subitemId);
+    if (from < 0 || index === from || index < 0 || index >= items.length) return;
+    const siblings = items.filter(item => item.id !== subitemId);
+    const action = { type: 'subitem-move', id, subitemId,
+      beforeId: siblings[index]?.id ?? null, afterId: siblings[index - 1]?.id ?? null };
+    change(action, `Moved ${items[from].text} to position ${index + 1} of ${items.length}.`);
+  }
+
   document.addEventListener('input', event => {
     if (!event.target.matches('.subitem-input')) return;
     const draft = drafts.get(event.target.closest('.task').dataset.taskId);
@@ -205,10 +226,23 @@ export function createSubitemUI({ getTasks, render, change, focusTask, closeMenu
   });
 
   document.addEventListener('keydown', event => {
+    if (event.target.matches('.subitem-handle') && !isBusy()) {
+      const child = event.target.closest('.subitem');
+      const id = child.closest('.task').dataset.taskId;
+      const siblings = [...child.parentElement.children];
+      const index = siblings.indexOf(child);
+      const destinations = { ArrowUp: index - 1, ArrowDown: index + 1, Home: 0, End: siblings.length - 1 };
+      if (Object.hasOwn(destinations, event.key)) {
+        event.preventDefault();
+        move(id, child.dataset.subitemId, destinations[event.key]);
+        document.activeElement?.closest('.subitem')?.scrollIntoView({ block: 'nearest' });
+      }
+      return;
+    }
     if (event.key !== 'Escape' || !event.target.closest('.subitem-form') || isBusy()) return;
     event.preventDefault();
     cancel(event.target.closest('.task').dataset.taskId);
   });
 
-  return { decorate, open, prune };
+  return { decorate, open, prune, move };
 }

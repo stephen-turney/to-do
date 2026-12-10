@@ -765,23 +765,33 @@ function keyboardMove(event) {
 document.addEventListener('keydown', keyboardMove);
 
 document.addEventListener('pointerdown', event => {
-  const row = event.target.closest('.task:not(.drag-overlay)');
-  if (!row || event.button !== 0 || drag || settling) return;
-  if (event.target.closest('button, a, input, textarea, select, label, form, .task-attachments, .attachment-status, .task-note, .task-subitems')) return;
-  const task = tasks.find(task => task.id === row.dataset.taskId);
+  const taskRow = event.target.closest('.task:not(.drag-overlay)');
+  if (!taskRow || event.button !== 0 || drag || settling) return;
+  const handle = event.target.closest('.subitem-handle');
+  if (!handle && event.target.closest('button, a, input, textarea, select, label, form, .task-attachments, .attachment-status, .task-note, .task-subitems')) return;
+  const task = tasks.find(task => task.id === taskRow.dataset.taskId);
   if (!task) return;
-  if (!task.completed) event.preventDefault();
-  row.focus({ preventScroll: true });
+  if (handle || !task.completed) event.preventDefault();
+  (handle || taskRow).focus({ preventScroll: true });
   closeMenu();
-  const section = row.closest('[data-section]').dataset.section;
-  drag = { id: row.dataset.taskId, row, section, completed: task.completed, index: [...lists[section].querySelectorAll('.task')].indexOf(row), startX: event.clientX, startY: event.clientY, x: event.clientX, y: event.clientY, pointerId: event.pointerId, active: false, textTap: Boolean(event.target.closest('.task-text')), startedAt: performance.now() };
+  const row = handle ? handle.closest('.subitem') : taskRow;
+  drag = {
+    id: task.id, row, subitemId: row.dataset.subitemId, section: taskRow.closest('[data-section]').dataset.section,
+    index: [...row.parentElement.children].indexOf(row), movable: Boolean(handle) || !task.completed,
+    startX: event.clientX, startY: event.clientY, x: event.clientX, y: event.clientY,
+    pointerId: event.pointerId, active: false, startedAt: performance.now(),
+    textTap: Boolean(event.target.closest('.task-text')),
+  };
   document.body.setPointerCapture(event.pointerId);
 });
 
 function beginDrag() {
   lastTextTap = null;
   const rect = drag.row.getBoundingClientRect();
-  for (const list of [lists.main, lists.later]) if (!list.hidden) list.style.minHeight = `${list.getBoundingClientRect().height}px`;
+  if (!drag.subitemId) {
+    for (const list of [lists.main, lists.later]) if (!list.hidden) list.style.minHeight = `${list.getBoundingClientRect().height}px`;
+    lists[drag.section].classList.add('is-drop-target');
+  }
   drag.origin = rect;
   drag.overlay = drag.row.cloneNode(true);
   drag.overlay.classList.add('drag-overlay');
@@ -796,19 +806,43 @@ function beginDrag() {
   drag.row.hidden = true;
   document.body.append(drag.overlay);
   document.body.classList.add('is-dragging');
-  lists[drag.section].classList.add('is-drop-target');
   drag.active = true;
-  announce(`Dragging ${tasks.find(task => task.id === drag.id).text}.`);
+  announce(drag.subitemId ? 'Dragging sub-item within its checklist.' : `Dragging ${tasks.find(task => task.id === drag.id).text}.`);
   drag.scrollFrame = requestAnimationFrame(autoScroll);
+}
+
+function dropIndex(candidates, y) {
+  const index = candidates.findIndex(row => {
+    const rect = row.getBoundingClientRect();
+    return y < rect.top + rect.height / 2;
+  });
+  return index < 0 ? candidates.length : index;
+}
+
+function withinSubitemList(x, y) {
+  return drag.row.parentElement.contains(document.elementFromPoint(x, y));
 }
 
 function placePlaceholder() {
   if (!drag?.active) return;
+  if (drag.subitemId) {
+    const list = drag.row.parentElement;
+    if (!withinSubitemList(drag.x, drag.y)) {
+      drag.row.before(drag.placeholder);
+      drag.placeholder.style.visibility = 'hidden';
+      return;
+    }
+    drag.placeholder.style.visibility = '';
+    const siblings = [...list.querySelectorAll('.subitem:not([hidden])')];
+    drag.index = dropIndex(siblings, drag.y);
+    const next = siblings[drag.index] || null;
+    if (drag.placeholder.nextElementSibling !== next) list.insertBefore(drag.placeholder, next);
+    return;
+  }
   const section = drag.y >= $('#later-section').getBoundingClientRect().top - 10 ? 'later' : 'main';
   if (section === 'later') setSectionExpanded('later', true);
   const candidates = [...lists[section].querySelectorAll('.task:not([hidden])')];
-  let index = candidates.findIndex(row => drag.y < row.getBoundingClientRect().top + row.getBoundingClientRect().height / 2);
-  if (index < 0) index = candidates.length;
+  let index = dropIndex(candidates, drag.y);
   if (section === 'main') {
     const nowCount = candidates.filter(row => row.classList.contains('is-now')).length;
     const isNow = tasks.find(task => task.id === drag.id).priority === 'now';
@@ -841,7 +875,7 @@ document.addEventListener('pointermove', event => {
   if (!drag || event.pointerId !== drag.pointerId) return;
   drag.x = event.clientX;
   drag.y = event.clientY;
-  if (drag.completed) return;
+  if (!drag.movable) return;
   if (!drag.active && Math.hypot(drag.x - drag.startX, drag.y - drag.startY) < 5) return;
   event.preventDefault();
   if (!drag.active) beginDrag();
@@ -851,15 +885,27 @@ document.addEventListener('pointermove', event => {
 
 function finishDrag(cancel = false) {
   if (!drag) return;
-  if (!drag.active) {
-    const pointerId = drag.pointerId;
-    drag = null;
-    if (document.body.hasPointerCapture(pointerId)) document.body.releasePointerCapture(pointerId);
+  const finished = drag;
+  if (finished.active && finished.subitemId && !cancel) {
+    subitems.move(finished.id, finished.subitemId, finished.index);
+  }
+  drag = null;
+  if (document.body.hasPointerCapture(finished.pointerId)) document.body.releasePointerCapture(finished.pointerId);
+  if (!finished.active) {
     applyDeferredTasks();
     return;
   }
-  const finished = drag;
   cancelAnimationFrame(finished.scrollFrame);
+  document.body.classList.remove('is-dragging');
+  if (finished.subitemId) {
+    finished.overlay.remove();
+    finished.placeholder.remove();
+    finished.row.hidden = false;
+    if (cancel) announce('Move cancelled.');
+    applyDeferredTasks();
+    focusTask(finished.id, 'subitem-handle', finished.subitemId);
+    return;
+  }
   const before = positions();
   if (!cancel) tasks = moveTask(tasks, finished.id, finished.section, finished.index);
   finished.placeholder.remove();
@@ -867,10 +913,7 @@ function finishDrag(cancel = false) {
     list.classList.remove('is-drop-target');
     list.style.minHeight = '';
   }
-  drag = null;
-  if (document.body.hasPointerCapture(finished.pointerId)) document.body.releasePointerCapture(finished.pointerId);
   settling = true;
-  document.body.classList.remove('is-dragging');
   if (!cancel) sync.dispatch(moveAction(tasks, finished.id, finished.section));
   render(before);
   const target = document.querySelector(`.task[data-task-id="${CSS.escape(finished.id)}"]`);
@@ -892,6 +935,13 @@ function finishDrag(cancel = false) {
 
 document.addEventListener('pointerup', event => {
   if (event.pointerId !== drag?.pointerId) return;
+  if (drag.subitemId) {
+    drag.x = event.clientX;
+    drag.y = event.clientY;
+    placePlaceholder();
+    finishDrag(!withinSubitemList(drag.x, drag.y));
+    return;
+  }
   const collapseId = !drag.active && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 5 ? drag.id : null;
   const tap = !drag.active && drag.textTap && performance.now() - drag.startedAt < 500
     && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 5
@@ -907,7 +957,7 @@ document.addEventListener('pointerup', event => {
     if (collapseId) collapseTaskDetails(collapseId);
   }
 });
-document.addEventListener('pointercancel', () => finishDrag(true));
+document.addEventListener('pointercancel', event => { if (event.pointerId === drag?.pointerId) finishDrag(true); });
 document.addEventListener('lostpointercapture', event => { if (event.pointerId === drag?.pointerId) finishDrag(true); });
 window.addEventListener('blur', () => { if (drag) finishDrag(true); });
 const sync = new SharedListClient({
