@@ -137,6 +137,78 @@ test('the plus opens an indented mobile note editor with multiline save, edit, c
   expect((await (await request.get('/api/list')).json()).tasks[0]).not.toHaveProperty('note');
 });
 
+test('resizing an overflowing note grows its card and keeps the chosen height after saving', async ({ page }) => {
+  const text = 'Read the full note';
+  const note = Array.from({ length: 8 }, (_, index) => `Detail ${index + 1}`).join('\n');
+  await add(page, text);
+  const row = taskRow(page, text);
+  const input = await editor(page, text);
+  await input.fill(note);
+  expect(await input.evaluate(field => field.scrollHeight > field.clientHeight)).toBe(true);
+
+  const initialField = await input.boundingBox();
+  const initialCard = await row.boundingBox();
+  const gripX = initialField.x + initialField.width - 5;
+  const gripY = initialField.y + initialField.height - 5;
+  await page.mouse.move(gripX, gripY);
+  await page.mouse.down();
+  await page.mouse.move(gripX, gripY + 180, { steps: 10 });
+  await page.mouse.up();
+
+  const resizedField = await input.boundingBox();
+  const resizedCard = await row.boundingBox();
+  const growth = resizedField.height - initialField.height;
+  expect(growth).toBeGreaterThan(150);
+  expect(resizedCard.height - initialCard.height).toBeCloseTo(growth, 0);
+  expect(resizedField.width).toBe(initialField.width);
+  expect(await input.evaluate(field => field.scrollHeight <= field.clientHeight)).toBe(true);
+  await page.getByRole('button', { name: `Save note for ${text}`, exact: true }).click();
+  await saved(page);
+  await expect(input).toHaveValue(note);
+  expect((await input.boundingBox()).height).toBeCloseTo(resizedField.height, 0);
+});
+
+test('note height buttons work with the keyboard and remember the size until the note is deleted', async ({ page }) => {
+  const text = 'Adjust the note height';
+  await add(page, text);
+  const input = await editor(page, text);
+  const height = () => input.evaluate(field => field.offsetHeight);
+  const increase = page.getByRole('button', { name: `Increase note height for ${text}`, exact: true });
+  const decrease = page.getByRole('button', { name: `Decrease note height for ${text}`, exact: true });
+  const save = page.getByRole('button', { name: `Save note for ${text}`, exact: true });
+  const defaultHeight = await height();
+  await input.fill('A short note');
+  await expect(increase).toBeHidden();
+  await expect(decrease).toBeHidden();
+
+  await input.fill(Array(12).fill('Another line').join('\n'));
+  await expect(increase).toBeVisible();
+  await expect(decrease).toBeVisible();
+  await save.click();
+  await saved(page);
+  await increase.press('Enter');
+  const chosenHeight = await height();
+  expect(chosenHeight).toBeGreaterThan(defaultHeight);
+  await expect(save).toBeHidden();
+
+  await page.reload();
+  await saved(page);
+  expect(await height()).toBe(chosenHeight);
+  await increase.press('Enter');
+  const largerHeight = await height();
+  await decrease.press('Enter');
+  const reducedHeight = await height();
+  expect(reducedHeight).toBeLessThan(largerHeight);
+  expect(reducedHeight).toBeGreaterThan(defaultHeight);
+  await expect(save).toBeHidden();
+
+  await page.getByRole('button', { name: `Delete note for ${text}`, exact: true }).click();
+  await saved(page);
+  await editor(page, text);
+  expect(await height()).toBe(defaultHeight);
+  await expect(increase).toBeHidden();
+});
+
 test('expanding a saved note allows direct editing and keeps a draft through collapse', async ({ page }) => {
   const text = 'Edit an expanded note';
   await add(page, text);

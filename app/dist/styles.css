@@ -80,10 +80,9 @@ h1 { font-family: 'Manrope', sans-serif; font-size: clamp(48px, 8vw, 76px); lett
 .subitems-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 3px 0 7px; color: var(--muted); font-size: 10px; line-height: 1.5; }
 .subitems-progress { margin-left: auto; font-size: 9px; }
 .subitem-list { list-style: none; padding: 0; margin: 0; }
-.subitem { display: flex; align-items: center; gap: 9px; min-height: 36px; }
-.subitem-handle { display: grid; place-items: center; width: 26px; height: 32px; padding: 0; border: 0; border-radius: 4px; flex-shrink: 0; background: transparent; color: var(--muted); cursor: grab; touch-action: none; user-select: none; }
-.subitem-handle:hover, .subitem-handle:focus-visible { background: var(--surface-hover); color: var(--text); }
-.subitem-handle svg { width: 15px; height: 15px; }
+.subitem { position: relative; isolation: isolate; display: flex; align-items: center; gap: 9px; min-height: 36px; }
+/* The reorder button fills the row behind its text and controls. */
+.subitem-reorder { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; padding: 0; border: 0; border-radius: 4px; background: transparent; cursor: grab; touch-action: none; user-select: none; }
 .subitem.drag-overlay { background: var(--surface-raised); border-radius: 5px; }
 .subitem-list > .drop-placeholder { border-radius: 5px; }
 .subitem-check { display: grid; place-items: center; width: 17px; height: 17px; padding: 0; border: 1.5px solid var(--border-strong); border-radius: 4px; background: transparent; flex-shrink: 0; }
@@ -91,10 +90,11 @@ h1 { font-family: 'Manrope', sans-serif; font-size: clamp(48px, 8vw, 76px); lett
 .subitem-check:hover { border-color: var(--focus); background: var(--surface-hover); }
 .subitem-check[aria-checked='true'] { background: var(--text-secondary); border-color: var(--text-secondary); color: var(--background); }
 .subitem-check[aria-checked='true'] svg { opacity: 1; }
-.subitem-text { flex: 1; min-width: 0; padding: 5px 0; border: 0; border-radius: 3px; background: transparent; color: var(--text-secondary); text-align: left; overflow-wrap: anywhere; font-size: 12px; line-height: 1.5; }
+.subitem-text { min-width: 0; padding: 5px 0; border: 0; border-radius: 3px; background: transparent; color: var(--text-secondary); text-align: left; overflow-wrap: anywhere; font-size: 12px; line-height: 1.5; pointer-events: none; }
+.subitem-text span { pointer-events: auto; }
 .subitem-text:hover { color: var(--text); }
 .subitem.is-complete .subitem-text { color: var(--text-completed); text-decoration: line-through; text-decoration-color: var(--border-strong); }
-.subitem-delete { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; flex-shrink: 0; border: 0; border-radius: 5px; background: transparent; color: var(--muted); }
+.subitem-delete { display: grid; place-items: center; width: 28px; height: 28px; margin-left: auto; padding: 0; flex-shrink: 0; border: 0; border-radius: 5px; background: transparent; color: var(--muted); }
 .subitem-delete:hover { background: var(--surface-hover); color: var(--text); }
 .subitem-delete svg { width: 14px; height: 14px; }
 .subitem-add { margin-top: 4px; padding: 5px 0; border: 0; border-radius: 3px; background: transparent; color: var(--muted); text-align: left; font-size: 11px; }
@@ -110,6 +110,11 @@ h1 { font-family: 'Manrope', sans-serif; font-size: clamp(48px, 8vw, 76px); lett
 .task-note, .task-attachments { margin: 9px 0 3px var(--note-indent); padding-left: var(--note-padding); border-left: 1px solid var(--border); min-width: 0; cursor: auto; }
 .task-note + .task-attachments { margin-top: 3px; }
 .note-header, .attachments-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; }
+.note-size-controls { display: flex; align-items: center; gap: 3px; margin-left: auto; color: var(--muted); font-size: 10px; }
+.note-size-controls span { margin-right: 3px; }
+.note-size-controls button { width: 28px; height: 28px; padding: 0; border: 1px solid var(--border); border-radius: 5px; background: var(--surface-subtle); color: var(--text-secondary); font-size: 15px; }
+.note-size-controls button:hover:enabled { background: var(--surface-hover); }
+.note-size-controls button:disabled { opacity: .45; cursor: default; }
 .note-delete { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; flex-shrink: 0; border: 0; border-radius: 5px; background: transparent; color: var(--muted); }
 .note-delete:hover { background: var(--surface-hover); color: var(--text); }
 .note-delete svg { width: 16px; height: 16px; }
@@ -118,7 +123,7 @@ h1 { font-family: 'Manrope', sans-serif; font-size: clamp(48px, 8vw, 76px); lett
 .note-toggle svg, .attachments-toggle svg { width: 12px; height: 12px; transition: transform .14s; }
 .note-toggle[aria-expanded='true'] svg, .attachments-toggle[aria-expanded='true'] svg { transform: rotate(90deg); }
 .note-body { padding-top: 6px; }
-.note-input { display: block; width: 100%; min-height: 88px; resize: vertical; border: 1px solid var(--border); border-radius: 7px; padding: 9px 10px; background: var(--surface-subtle); color: var(--text); font-size: 12px; line-height: 1.6; outline: none; }
+.note-input { display: block; width: 100%; min-height: max(88px, calc(4lh + 20px)); resize: vertical; border: 1px solid var(--border); border-radius: 7px; padding: 9px 10px; background: var(--surface-subtle); color: var(--text); font-size: 12px; line-height: 1.6; outline: none; }
 .note-input:focus { border-color: var(--focus); box-shadow: 0 0 0 2px #ffffff18; }
 .note-actions { display: flex; align-items: center; gap: 6px; padding-top: 8px; }
 .note-actions button { border: 1px solid var(--border); border-radius: 5px; padding: 6px 9px; font-size: 10px; line-height: 1.3; background: var(--surface-raised); color: var(--text-secondary); }

@@ -64,6 +64,8 @@ test('sub-items support repeated additions, validation, editing, completion, and
   await newInput(page, parent).press('Enter');
   await expect(row(page, id).locator('.subitem')).toHaveCount(0);
   await expect(newInput(page, parent)).toBeVisible();
+  // Dismiss Firefox's native validation popup before continuing with the checklist.
+  await newInput(page, parent).press('Tab');
 
   await addSubitem(page, id, parent, '  Book <b>plain text</b> tickets  ');
   await expect(newInput(page, parent)).toHaveValue('');
@@ -135,7 +137,6 @@ test('sub-item changes sync to a separate device and survive reloads', async ({ 
 test('dragging sub-items saves their order and cancels drops on another task', async ({ page, request }) => {
   const prepare = row(page, 'prepare');
   const travel = row(page, 'travel');
-  const handle = text => prepare.getByRole('button', { name: `Reorder sub-item ${text}`, exact: true });
   await mutate(request, { type: 'add', task: { id: 'prepare', text: 'Prepare' } });
   for (const text of ['Pack', 'Plan', 'Book']) {
     await mutate(request, { type: 'subitem-add', id: 'prepare', subitem: { id: text.toLowerCase(), text } });
@@ -143,10 +144,24 @@ test('dragging sub-items saves their order and cancels drops on another task', a
   await mutate(request, { type: 'subitem-complete', id: 'prepare', subitemId: 'pack', completed: true });
   await mutate(request, { type: 'add', task: { id: 'travel', text: 'Travel' } });
   await mutate(request, { type: 'subitem-add', id: 'travel', subitem: { id: 'pack', text: 'Fly' } });
-  const pack = handle('Pack');
+  const pack = prepare.locator('.subitem[data-subitem-id="pack"]');
   const book = prepare.locator('.subitem[data-subitem-id="book"]');
   const plan = prepare.locator('.subitem[data-subitem-id="plan"]');
   await expect(book).toBeVisible();
+  await expect(pack.getByRole('button', { name: 'Reorder sub-item Pack', exact: true }).locator('svg')).toHaveCount(0);
+  await pack.hover();
+  await expect(page.locator(':hover').last()).toHaveCSS('cursor', 'grab');
+  const packText = pack.getByRole('button', { name: 'Edit sub-item Pack', exact: true });
+  await packText.hover();
+  await expect(page.locator(':hover').last()).toHaveCSS('cursor', 'pointer');
+  for (const control of [packText, pack.getByRole('checkbox'), pack.getByRole('button', { name: 'Delete sub-item Pack' })]) {
+    await control.hover();
+    await page.mouse.down();
+    await book.hover();
+    await expect(page.locator('.drag-overlay')).toHaveCount(0);
+    await page.mouse.up();
+  }
+  await expect(prepare.locator('.subitem-text')).toHaveText(['Pack', 'Plan', 'Book']);
   const bounds = await book.boundingBox();
   await pack.dragTo(book, { targetPosition: { x: 10, y: bounds.height - 2 } });
   await expect(prepare.locator('.subitem-text')).toHaveText(['Plan', 'Book', 'Pack']);
@@ -154,16 +169,17 @@ test('dragging sub-items saves their order and cancels drops on another task', a
 
   const foreignItem = travel.locator('.subitem');
   await foreignItem.scrollIntoViewIfNeeded();
-  await handle('Plan').hover();
+  await plan.hover();
   const last = await pack.boundingBox();
   const foreign = await foreignItem.boundingBox();
   await page.mouse.down();
   await page.mouse.move(last.x + last.width / 2, last.y + last.height - 2, { steps: 8 });
+  await expect(page.locator('.subitem.drag-overlay')).toHaveCSS('cursor', 'grabbing');
   await page.mouse.move(foreign.x + foreign.width / 2, foreign.y + foreign.height / 2, { steps: 8 });
   await page.mouse.up();
   await expect(prepare.locator('.subitem-text')).toHaveText(['Plan', 'Book', 'Pack']);
   await expect(travel.locator('.subitem-text')).toHaveText(['Fly']);
-  await handle('Book').dragTo(plan, { targetPosition: { x: 10, y: 2 } });
+  await book.dragTo(plan, { targetPosition: { x: 10, y: 2 } });
   await expect(prepare.locator('.subitem-text')).toHaveText(['Book', 'Plan', 'Pack']);
   await saved(page);
 
@@ -176,6 +192,32 @@ test('dragging sub-items saves their order and cancels drops on another task', a
     .toHaveAttribute('aria-checked', 'true');
 });
 
+test('the space after a wrapped sub-item label can start a drag', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  const parent = 'Departure';
+  const id = await add(page, parent);
+  const text = 'Collect the tickets and check the departure time for the trip';
+  await addSubitem(page, id, parent, text);
+  await addSubitem(page, id, parent, 'Board');
+  await newInput(page, parent).press('Escape');
+  const items = row(page, id).locator('.subitem');
+  await items.first().scrollIntoViewIfNeeded();
+  const lines = await items.first().getByText(text, { exact: true }).evaluate(label => {
+    const range = document.createRange();
+    range.selectNodeContents(label);
+    return [...range.getClientRects()].map(rect => rect.toJSON());
+  });
+  expect(lines.length).toBeGreaterThan(1);
+  const last = lines.at(-1);
+  const end = await items.last().boundingBox();
+  await page.mouse.move(last.right + 4, last.y + last.height / 2);
+  await expect(page.locator(':hover').last()).toHaveCSS('cursor', 'grab');
+  await page.mouse.down();
+  await page.mouse.move(end.x + end.width / 2, end.y + end.height - 2, { steps: 8 });
+  await page.mouse.up();
+  await expect(items.locator('.subitem-text')).toHaveText(['Board', text]);
+});
+
 test('keyboard reordering keeps the moved sub-item focused and in view', async ({ page, request }) => {
   await page.setViewportSize({ width: 375, height: 420 });
   const id = await add(page, 'Review');
@@ -185,17 +227,18 @@ test('keyboard reordering keeps the moved sub-item focused and in view', async (
   }
   const items = row(page, id).locator('.subitem-text');
   await expect(items).toHaveText(steps);
-  const handle = row(page, id).getByRole('button', { name: 'Reorder sub-item Step 1', exact: true });
-  await handle.scrollIntoViewIfNeeded();
-  await handle.press('End');
+  const reorder = row(page, id).getByRole('button', { name: 'Reorder sub-item Step 1', exact: true });
+  await expect(reorder).toHaveAttribute('aria-describedby', 'subitem-drag-help');
+  await reorder.scrollIntoViewIfNeeded();
+  await reorder.press('End');
   await expect(items).toHaveText([...steps.slice(1), steps[0]]);
   await saved(page);
-  await expect(handle).toBeFocused();
-  await expect(handle).toBeInViewport({ ratio: 1 });
-  await handle.press('Home');
+  await expect(reorder).toBeFocused();
+  await expect(reorder).toBeInViewport({ ratio: 1 });
+  await reorder.press('Home');
   await expect(items).toHaveText(steps);
-  await expect(handle).toBeInViewport({ ratio: 1 });
-  await handle.press('ArrowDown');
+  await expect(reorder).toBeInViewport({ ratio: 1 });
+  await reorder.press('ArrowDown');
   await expect(items).toHaveText([steps[1], steps[0], ...steps.slice(2)]);
 });
 

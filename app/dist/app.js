@@ -2,6 +2,7 @@ import { createTask, moveTask, sectionForTask } from './state.js';
 import { SharedListClient } from './sync.js';
 import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS_PER_TASK } from './attachments.js';
 import { MAX_NOTE_LENGTH, normalizeNote } from './notes.js';
+import { addNoteSizeControls, beforeNoteRender } from './note-sizing.js';
 import { MAX_TASK_TEXT_LENGTH } from './operations.js';
 import { attachmentPreviewKind, openAttachmentPreview } from './attachment-preview.js';
 import { createSubitemUI } from './subitem-ui.js';
@@ -230,6 +231,7 @@ function noteFor(task) {
   textarea.maxLength = MAX_NOTE_LENGTH;
   textarea.setAttribute('aria-label', `Note for ${task.text}`);
   textarea.value = draft?.text ?? task.note ?? '';
+  addNoteSizeControls(task, textarea, header);
   const actions = document.createElement('div');
   actions.className = 'note-actions';
   actions.hidden = !draft;
@@ -483,6 +485,7 @@ function animateRows(before) {
 }
 
 function render(before = new Map()) {
+  beforeNoteRender(tasks, noteDrafts);
   const focusedEditor = document.activeElement?.matches('.note-input, .task-text-input, .subitem-input') ? {
     id: document.activeElement.closest('.task').dataset.taskId,
     className: document.activeElement.classList[0],
@@ -767,17 +770,17 @@ document.addEventListener('keydown', keyboardMove);
 document.addEventListener('pointerdown', event => {
   const taskRow = event.target.closest('.task:not(.drag-overlay)');
   if (!taskRow || event.button !== 0 || drag || settling) return;
-  const handle = event.target.closest('.subitem-handle');
-  if (!handle && event.target.closest('button, a, input, textarea, select, label, form, .task-attachments, .attachment-status, .task-note, .task-subitems')) return;
+  const reorder = event.target.closest('.subitem-reorder');
+  if (!reorder && event.target.closest('button, a, input, textarea, select, label, form, .task-attachments, .attachment-status, .task-note, .task-subitems')) return;
   const task = tasks.find(task => task.id === taskRow.dataset.taskId);
   if (!task) return;
-  if (handle || !task.completed) event.preventDefault();
-  (handle || taskRow).focus({ preventScroll: true });
+  if (reorder || !task.completed) event.preventDefault();
+  (reorder || taskRow).focus({ preventScroll: true });
   closeMenu();
-  const row = handle ? handle.closest('.subitem') : taskRow;
+  const row = reorder ? reorder.closest('.subitem') : taskRow;
   drag = {
     id: task.id, row, subitemId: row.dataset.subitemId, section: taskRow.closest('[data-section]').dataset.section,
-    index: [...row.parentElement.children].indexOf(row), movable: Boolean(handle) || !task.completed,
+    index: [...row.parentElement.children].indexOf(row), movable: Boolean(reorder) || !task.completed,
     startX: event.clientX, startY: event.clientY, x: event.clientX, y: event.clientY,
     pointerId: event.pointerId, active: false, startedAt: performance.now(),
     textTap: Boolean(event.target.closest('.task-text')),
@@ -903,7 +906,7 @@ function finishDrag(cancel = false) {
     finished.row.hidden = false;
     if (cancel) announce('Move cancelled.');
     applyDeferredTasks();
-    focusTask(finished.id, 'subitem-handle', finished.subitemId);
+    focusTask(finished.id, 'subitem-reorder', finished.subitemId);
     return;
   }
   const before = positions();
