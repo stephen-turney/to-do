@@ -1,0 +1,7 @@
+## Branch and ship workflow
+
+- Before editing for a new change, check the current branch and working tree. Fetch `origin` and create and check out `codex/<short-task-name>` from `origin/main` (`git switch -c codex/<short-task-name> origin/main`). Keep follow-ups for the same change on that branch. Read-only requests don't need a branch. If unrelated local edits would be carried over, stop rather than stashing, discarding, or including them.
+- Do not commit, push, open a PR, or merge until I explicitly say “send it” for this change. Never push directly to `main` or force-push.
+- On “send it,” review the diff, run the relevant tests, and commit only the requested changes. Verify the branch and `origin` are correct. Push the task branch with `git push -u origin HEAD:refs/heads/<task-branch>` (substitute the actual branch name).
+- Open or reuse a PR from that branch into `main`. For a new PR, use `gh pr create --base main --head <task-branch>` with a title, change summary, and test results. If it's mergeable and checks have passed, use `gh pr merge <PR-number-or-URL> --squash`. If required checks are still pending and auto-merge is enabled, use `gh pr merge <PR-number-or-URL> --squash --auto`.
+- Do not self-approve or bypass protections. If tests fail, there's a conflict, or a real review is required, stop and tell me. Verify the PR state and report the link plus whether it merged, is waiting on checks, or is blocked.
